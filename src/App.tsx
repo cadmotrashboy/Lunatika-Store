@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { RelicsCategories } from './components/RelicsCategories';
@@ -8,15 +8,26 @@ import { Footer } from './components/Footer';
 import { StardustParallax } from './components/StardustParallax';
 import { CartDrawer, type CartItem } from './components/CartDrawer';
 import { SearchModal } from './components/SearchModal';
+import { AuthModal } from './components/AuthModal';
+import { ClientSanctuaryModal } from './components/ClientSanctuaryModal';
+import { useAuthStore } from './store/useAuthStore';
 import type { CategoryRelic, Product } from './data/products';
 
 export function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [sanctuaryOpen, setSanctuaryOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<CategoryRelic['id'] | null>(
     null
   );
+
+  const { user, initAuth } = useAuthStore();
+
+  useEffect(() => {
+    void initAuth();
+  }, [initAuth]);
 
   const handleAddToCart = (product: Product) => {
     setCart((prev) => {
@@ -54,6 +65,14 @@ export function App() {
     }
   };
 
+  const handleOpenAccount = () => {
+    if (user) {
+      setSanctuaryOpen(true);
+    } else {
+      setAuthOpen(true);
+    }
+  };
+
   const totalCount = cart.reduce((acc, item) => acc + item.quantity, 0);
 
   return (
@@ -62,8 +81,10 @@ export function App() {
 
       <Header
         cartCount={totalCount}
+        isAuthenticated={Boolean(user)}
         onOpenCart={() => setCartOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenAccount={handleOpenAccount}
       />
 
       <main>
@@ -91,6 +112,20 @@ export function App() {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         onAddToCart={handleAddToCart}
+      />
+
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onAuthSuccess={() => {
+          setAuthOpen(false);
+          setSanctuaryOpen(true);
+        }}
+      />
+
+      <ClientSanctuaryModal
+        open={sanctuaryOpen}
+        onClose={() => setSanctuaryOpen(false)}
       />
     </div>
   );

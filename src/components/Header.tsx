@@ -4,11 +4,19 @@ import { useState } from 'react';
 
 interface HeaderProps {
   cartCount: number;
+  isAuthenticated: boolean;
   onOpenCart: () => void;
   onOpenSearch: () => void;
+  onOpenAccount: () => void;
 }
 
-export function Header({ cartCount, onOpenCart, onOpenSearch }: HeaderProps) {
+export function Header({
+  cartCount,
+  isAuthenticated,
+  onOpenCart,
+  onOpenSearch,
+  onOpenAccount,
+}: HeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { scrollY } = useScroll();
@@ -98,13 +106,20 @@ export function Header({ cartCount, onOpenCart, onOpenSearch }: HeaderProps) {
             <Search className="h-[18px] w-[18px]" strokeWidth={1.6} />
           </button>
 
-          <a
-            href="#pacto"
-            aria-label="Conta"
-            className="hidden sm:inline-flex text-[#F5F5DC]/80 hover:text-[#E0E6ED] transition-colors p-1.5"
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            aria-label={isAuthenticated ? 'Abrir O Santuário' : 'Entrar ou Cadastrar'}
+            className="relative inline-flex text-[#F5F5DC]/80 hover:text-[#E0E6ED] transition-colors p-1.5 cursor-pointer"
           >
             <User className="h-[18px] w-[18px]" strokeWidth={1.6} />
-          </a>
+            {isAuthenticated && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[#6A0DAD] shadow-[0_0_8px_#6A0DAD]"
+              />
+            )}
+          </button>
 
           <button
             type="button"

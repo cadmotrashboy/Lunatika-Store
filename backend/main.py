@@ -45,7 +45,7 @@ SUPERFRETE_BASE_URL = (
     else "https://sandbox.superfrete.com"
 )
 
-# Dados de origem da Lunátika Store (Remetente SuperFrete)
+# Endereço de origem da Lunátika Store (Remetente SuperFrete)
 STORE_ORIGIN_CEP = re.sub(r"\D", "", os.getenv("STORE_ORIGIN_CEP", "01153000"))
 STORE_SENDER_NAME = os.getenv("STORE_SENDER_NAME", "Lunatika Store").strip()
 STORE_SENDER_ADDRESS = os.getenv("STORE_SENDER_ADDRESS", "Rua Exemplo").strip()
@@ -53,6 +53,12 @@ STORE_SENDER_NUMBER = os.getenv("STORE_SENDER_NUMBER", "100").strip()
 STORE_SENDER_DISTRICT = os.getenv("STORE_SENDER_DISTRICT", "Centro").strip()
 STORE_SENDER_CITY = os.getenv("STORE_SENDER_CITY", "Sao Paulo").strip()
 STORE_SENDER_STATE = os.getenv("STORE_SENDER_STATE", "SP").strip().upper()
+
+# E-mail Transacional (Resend)
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+EMAIL_FROM = os.getenv(
+    "EMAIL_FROM", "Lunatika Store <santuario@lunatika.com.br>"
+).strip()
 
 
 def get_supabase_client() -> Client:
@@ -121,11 +127,16 @@ class PackageVolume(BaseModel):
 class AsaasPayment(BaseModel):
     id: str = Field(..., description="ID da transação no Asaas")
     customerName: Optional[str] = Field(None, description="Nome do cliente")
+    customerEmail: Optional[str] = Field(None, description="E-mail do cliente")
     externalReference: Optional[str] = Field(
         None, description="Telefone de contato (WhatsApp)"
     )
     value: float = Field(..., description="Valor pago")
     status: Optional[str] = Field("RECEIVED", description="Status do pagamento")
+    # Vínculo opcional com usuário autenticado no Supabase Auth (UUID)
+    user_id: Optional[str] = Field(
+        None, description="UUID do usuário autenticado (auth.users)"
+    )
     # Campos opcionais enviados na criação da cobrança / metadata para emissão automática
     shipping_service_id: Optional[int] = Field(
         1, description="ID do serviço SuperFrete escolhido (padrão: 1=PAC)"
@@ -135,6 +146,11 @@ class AsaasPayment(BaseModel):
     items: Optional[list[dict[str, Any]]] = None
 
     model_config = {"extra": "allow"}
+
+
+class WelcomeEmailRequest(BaseModel):
+    email: str = Field(..., description="E-mail do novo usuário")
+    nome_completo: str = Field("Viajante Noturno", description="Nome completo")
 
 
 class AsaasWebhookPayload(BaseModel):
@@ -157,6 +173,144 @@ def sanitize_digits(raw: str) -> str:
 def format_brl_value(value: float) -> str:
     """Formata float para padrão monetário brasileiro (ex: 169,90)."""
     return f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def build_welcome_email_html(nome: str) -> str:
+    """Template HTML temático de Boas-vindas (Dark Mode / Prata Lunar)."""
+    return f"""
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <body style="margin:0;padding:0;background-color:#000000;color:#F5F5DC;font-family:Georgia,serif;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#000000;padding:40px 16px;">
+        <tr>
+          <td align="center">
+            <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background-color:#121212;border:1px solid #2A2F3A;border-radius:4px;overflow:hidden;">
+              <tr>
+                <td style="padding:36px 32px;text-align:center;border-bottom:1px solid #2A2F3A;background:linear-gradient(180deg,#0B0F19 0%,#121212 100%);">
+                  <p style="margin:0;font-size:11px;letter-spacing:4px;text-transform:uppercase;color:#E0E6ED;">LUNÁTIKA STORE • NOCTURNE</p>
+                  <h1 style="margin:14px 0 0;font-size:26px;font-weight:600;letter-spacing:2px;color:#F5F5DC;">SEU PACTO FOI SELADO</h1>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:32px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.7;color:#F5F5DC;">
+                  <p style="margin:0 0 16px;">Olá, <strong>{nome}</strong>.</p>
+                  <p style="margin:0 0 16px;">Bem-vindo à <strong>Lunátika</strong>. Seu pacto foi selado nas sombras e as portas do nosso santuário agora estão abertas para você.</p>
+                  <p style="margin:0 0 24px;color:#E0E6ED;">No seu Santuário, você poderá acompanhar cada invocação no Grimório de Pedidos e consultar o rastreio das suas relíquias em tempo real.</p>
+                  <div style="text-align:center;margin:28px 0;">
+                    <a href="https://lunatika.com.br" style="display:inline-block;background-color:#6A0DAD;color:#FFFFFF;text-decoration:none;padding:14px 28px;font-size:12px;font-weight:bold;letter-spacing:3px;text-transform:uppercase;border:1px solid #E0E6ED;">EXPLORAR A NOITE</a>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:20px 32px;text-align:center;border-top:1px solid #2A2F3A;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#8C96A6;">
+                  © Lunátika Store — Artefatos forjados sob a luz da lua.
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>
+    """
+
+
+def build_order_confirmation_email_html(
+    nome: str,
+    transaction_id: str,
+    formatted_value: str,
+    rastreio: Optional[str],
+) -> str:
+    """Template HTML temático de Confirmação de Pedido + Rastreio SuperFrete."""
+    rastreio_block = (
+        f"""
+        <div style="margin:24px 0;padding:18px;background-color:#0B0F19;border:1px solid #6A0DAD;border-radius:4px;text-align:center;">
+          <p style="margin:0 0 6px;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#E0E6ED;">CÓDIGO DE RASTREIO SUPERFRETE</p>
+          <p style="margin:0;font-family:monospace;font-size:20px;font-weight:bold;color:#FFFFFF;letter-spacing:2px;">{rastreio}</p>
+        </div>
+        """
+        if rastreio
+        else """
+        <div style="margin:24px 0;padding:16px;background-color:#0B0F19;border:1px solid #2A2F3A;border-radius:4px;text-align:center;">
+          <p style="margin:0;font-size:13px;color:#E0E6ED;">Sua etiqueta está sendo preparada pela nossa forja. Assim que emitida, o rastreio aparecerá no seu Grimório de Pedidos.</p>
+        </div>
+        """
+    )
+
+    return f"""
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <body style="margin:0;padding:0;background-color:#000000;color:#F5F5DC;font-family:Georgia,serif;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#000000;padding:40px 16px;">
+        <tr>
+          <td align="center">
+            <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background-color:#121212;border:1px solid #2A2F3A;border-radius:4px;overflow:hidden;">
+              <tr>
+                <td style="padding:36px 32px;text-align:center;border-bottom:1px solid #2A2F3A;background:linear-gradient(180deg,#0B0F19 0%,#121212 100%);">
+                  <p style="margin:0;font-size:11px;letter-spacing:4px;text-transform:uppercase;color:#E0E6ED;">LUNÁTIKA STORE • CONFIRMAÇÃO</p>
+                  <h1 style="margin:14px 0 0;font-size:24px;font-weight:600;letter-spacing:2px;color:#F5F5DC;">PAGAMENTO CONFIRMADO</h1>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:32px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.7;color:#F5F5DC;">
+                  <p style="margin:0 0 14px;">Olá, <strong>{nome}</strong>! 🦇</p>
+                  <p style="margin:0 0 18px;">Confirmamos o pagamento da sua invocação na <strong>Lunátika Store</strong>.</p>
+                  <table width="100%" cellpadding="10" cellspacing="0" style="background-color:#08090D;border:1px solid #2A2F3A;margin:16px 0;font-size:13px;">
+                    <tr>
+                      <td style="color:#8C96A6;">Transação</td>
+                      <td align="right" style="color:#E0E6ED;font-family:monospace;">#{transaction_id}</td>
+                    </tr>
+                    <tr>
+                      <td style="color:#8C96A6;border-top:1px solid #1E222B;">Valor Pago</td>
+                      <td align="right" style="color:#F5F5DC;font-weight:bold;border-top:1px solid #1E222B;">R$ {formatted_value}</td>
+                    </tr>
+                  </table>
+                  {rastreio_block}
+                  <div style="text-align:center;margin-top:24px;">
+                    <a href="https://lunatika.com.br" style="display:inline-block;background-color:#8A0303;color:#F5F5DC;text-decoration:none;padding:13px 26px;font-size:12px;font-weight:bold;letter-spacing:3px;text-transform:uppercase;border:1px solid #E0E6ED;">ACESSAR O SANTUÁRIO</a>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:20px 32px;text-align:center;border-top:1px solid #2A2F3A;font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#8C96A6;">
+                  © Lunátika Store — Forjado nas sombras.
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>
+    """
+
+
+async def enviar_email_resend(to_email: str, subject: str, html_body: str) -> None:
+    """Dispara e-mail transacional assíncrono via Resend API."""
+    if not RESEND_API_KEY:
+        logger.warning(
+            "RESEND_API_KEY não configurada; e-mail '%s' para %s ignorado.",
+            subject,
+            to_email,
+        )
+        return
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": EMAIL_FROM,
+                "to": [to_email],
+                "subject": subject,
+                "html": html_body,
+            },
+        )
+        resp.raise_for_status()
+        logger.info("E-mail enviado via Resend | to=%s | subject=%s", to_email, subject)
 
 
 async def emitir_etiqueta_superfrete(
@@ -388,8 +542,27 @@ async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
     }
 
 
+@app.post("/emails/boas-vindas", status_code=status.HTTP_200_OK, tags=["E-mails"])
+async def enviar_boas_vindas(payload: WelcomeEmailRequest) -> dict[str, str]:
+    """Dispara o e-mail temático de boas-vindas ao criar conta na Lunátika Store."""
+    try:
+        html = build_welcome_email_html(payload.nome_completo)
+        await enviar_email_resend(
+            to_email=payload.email,
+            subject="Bem-vindo à Lunátika — Seu pacto foi selado 🦇",
+            html_body=html,
+        )
+        return {"status": "sent", "email": payload.email}
+    except Exception as exc:
+        logger.exception("Falha ao enviar e-mail de boas-vindas: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha interna ao enviar e-mail de boas-vindas.",
+        ) from exc
+
+
 # ---------------------------------------------------------------------------
-# Endpoint 2: Webhook Asaas -> SuperFrete -> Supabase -> Evolution API
+# Endpoint 2: Webhook Asaas -> SuperFrete -> Supabase -> Evolution API + E-mail
 # ---------------------------------------------------------------------------
 @app.post("/webhook/asaas", status_code=status.HTTP_200_OK, tags=["Webhooks"])
 async def asaas_webhook(
@@ -486,8 +659,8 @@ async def asaas_webhook(
             transaction_id,
         )
 
-    # 2. Persistência no Supabase (tabela: vendas_lunatika)
-    venda_record = {
+    # 2. Persistência no Supabase (tabela: vendas_lunatika, vinculando user_id se logado)
+    venda_record: dict[str, Any] = {
         "transaction_id": transaction_id,
         "customer_name": customer_name,
         "phone": phone_number,
@@ -495,6 +668,8 @@ async def asaas_webhook(
         "status": payment_status,
         "rastreio": rastreio,
     }
+    if payment.user_id:
+        venda_record["user_id"] = payment.user_id
 
     try:
         supabase = get_supabase_client()
@@ -590,9 +765,31 @@ async def asaas_webhook(
             detail="Falha interna ao notificar cliente via WhatsApp.",
         ) from exc
 
+    # 4. E-mail transacional de confirmação de pedido (resiliente)
+    if payment.customerEmail:
+        try:
+            order_html = build_order_confirmation_email_html(
+                nome=customer_name,
+                transaction_id=transaction_id,
+                formatted_value=formatted_value,
+                rastreio=rastreio,
+            )
+            await enviar_email_resend(
+                to_email=payment.customerEmail,
+                subject=f"Pedido #{transaction_id} confirmado — Lunátika Store 🦇",
+                html_body=order_html,
+            )
+        except Exception as exc:
+            logger.exception(
+                "Falha ao enviar e-mail de confirmação | transaction_id=%s | erro=%s",
+                transaction_id,
+                str(exc),
+            )
+
     return {
         "status": "processed",
         "transaction_id": transaction_id,
+        "user_id": payment.user_id,
         "customer_name": customer_name,
         "phone": phone_number,
         "value": paid_value,
