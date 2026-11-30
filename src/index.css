@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cinzel", Georgia, serif;
+  --font-sans: "Montserrat", system-ui, -apple-system, sans-serif;
+
+  --color-obsidian: #000000;
+  --color-charcoal: #121212;
+  --color-midnight: #0B0F19;
+  --color-graphite: #1A1A1A;
+  --color-lunar: #E0E6ED;
+  --color-crimson: #8A0303;
+  --color-amethyst: #6A0DAD;
+  --color-bone: #F5F5DC;
+}
+
+@layer base {
+  html {
+    background-color: #000000;
+    color: #F5F5DC;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: #000000;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-serif);
+  }
+}
+
+/* Custom Scrollbar - Nocturnal Silver */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #000000;
+}
+::-webkit-scrollbar-thumb {
+  background: #262933;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #E0E6ED;
+}
+
+/* Subtle Dark Parchment & Cosmic Dust Texture */
+.bg-parchment-cosmic {
+  background-color: #08090D;
+  background-image:
+    radial-gradient(ellipse at 20% 20%, rgba(106, 13, 173, 0.08) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 80%, rgba(138, 3, 3, 0.08) 0%, transparent 50%),
+    radial-gradient(rgba(224, 230, 237, 0.14) 1px, transparent 1px),
+    radial-gradient(rgba(224, 230, 237, 0.08) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 24px 24px;
+  background-position: 0 0, 0 0, 0 0, 12px 12px;
+}
+
+/* Faded Starry Sky / Grimoire Endpaper Texture for Footer */
+.bg-grimoire-sky {
+  background-color: #040508;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(11, 15, 25, 0.9) 0%, #000000 75%),
+    radial-gradient(rgba(224, 230, 237, 0.25) 1px, transparent 1px),
+    radial-gradient(rgba(245, 245, 220, 0.12) 1px, transparent 1px);
+  background-size: 100% 100%, 90px 90px, 53px 53px;
+  background-position: 0 0, 10px 20px, 35px 40px;
+}
+
+/* Moonlight Directional Glow */
+.moonlight-glow {
+  box-shadow: 0 0 40px -10px rgba(224, 230, 237, 0.18);
+}
+
+/* Pulsing CTA Keyframe */
+@keyframes lunarPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(138, 3, 3, 0.55), 0 0 24px rgba(224, 230, 237, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 0 12px rgba(138, 3, 3, 0), 0 0 36px rgba(224, 230, 237, 0.3);
+  }
+}
+
+.animate-lunar-pulse {
+  animation: lunarPulse 2.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Silver Shimmer Sweep on Cart Add */
+@keyframes silverFlash {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.animate-silver-flash {
+  animation: silverFlash 0.7s ease-out forwards;
+}
+
+/* Animated Mist for Category Cards */
+@keyframes mistDrift {
+  0% {
+    transform: translateX(-10%) translateY(0) scale(1);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateX(8%) translateY(-6%) scale(1.08);
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateX(-10%) translateY(0) scale(1);
+    opacity: 0.25;
+  }
+}
+
+.animate-mist {
+  animation: mistDrift 8s ease-in-out infinite;
+}
