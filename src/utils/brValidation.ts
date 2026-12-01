@@ -112,3 +112,72 @@ export const pactSignupSchema = z.object({
 });
 
 export type PactSignupFormData = z.infer<typeof pactSignupSchema>;
+
+/** Schema Zod para a aba "Dados Cadastrais" dentro de O Santuário */
+export const profileAddressSchema = z.object({
+  nome_completo: z.string().trim().min(3, 'Informe seu nome completo.'),
+  telefone: z.string().refine((val) => {
+    const d = onlyDigits(val);
+    return d.length === 10 || d.length === 11;
+  }, 'Informe um telefone/WhatsApp válido com DDD.'),
+  cep: z.string().refine((val) => onlyDigits(val).length === 8, 'CEP deve conter 8 dígitos.'),
+  rua: z.string().trim().min(2, 'A rua (logradouro) é obrigatória.'),
+  numero: z.string().trim().min(1, 'Informe o número (ou S/N).'),
+  complemento: z.string().trim(),
+  bairro: z.string().trim().min(2, 'O bairro é obrigatório.'),
+  cidade: z.string().trim().min(2, 'A cidade é obrigatória.'),
+  estado: z
+    .string()
+    .trim()
+    .length(2, 'Use a sigla UF (ex: SP, RJ).')
+    .transform((v) => v.toUpperCase()),
+});
+
+export type ProfileAddressFormData = z.infer<typeof profileAddressSchema>;
+
+export interface StructuredAddress {
+  cep: string;
+  rua: string;
+  numero: string;
+  complemento: string;
+  bairro: string;
+  cidade: string;
+  estado: string;
+}
+
+/** Faz parse seguro de endereco_padrao (JSON estruturado ou texto legado) */
+export function parseStructuredAddress(raw?: string | null): StructuredAddress {
+  const empty: StructuredAddress = {
+    cep: '',
+    rua: '',
+    numero: '',
+    complemento: '',
+    bairro: '',
+    cidade: '',
+    estado: '',
+  };
+  if (!raw) return empty;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StructuredAddress>;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        cep: maskCEP(parsed.cep || ''),
+        rua: parsed.rua || '',
+        numero: parsed.numero || '',
+        complemento: parsed.complemento || '',
+        bairro: parsed.bairro || '',
+        cidade: parsed.cidade || '',
+        estado: (parsed.estado || '').toUpperCase().slice(0, 2),
+      };
+    }
+  } catch {
+    // Fallback para endereço salvo em texto plano legado
+    const cepMatch = raw.match(/CEP\s*(\d{5}-?\d{3})/i);
+    return {
+      ...empty,
+      cep: cepMatch ? maskCEP(cepMatch[1]) : '',
+      rua: raw,
+    };
+  }
+  return empty;
+}
