@@ -5,6 +5,7 @@ import { BACKEND_URL, isSupabaseConfigured, supabase } from '../lib/supabase';
 export interface PerfilLunatika {
   id: string;
   nome_completo: string;
+  cpf?: string;
   telefone: string;
   endereco_padrao: string;
 }
@@ -24,8 +25,15 @@ interface SignUpPayload {
   email: string;
   password: string;
   nome_completo: string;
+  cpf: string;
   telefone: string;
-  endereco_padrao: string;
+  cep: string;
+  rua: string;
+  numero: string;
+  complemento?: string;
+  bairro: string;
+  cidade: string;
+  estado: string;
 }
 
 interface AuthState {
@@ -140,7 +148,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return true;
   },
 
-  signUp: async ({ email, password, nome_completo, telefone, endereco_padrao }) => {
+  signUp: async ({
+    email,
+    password,
+    nome_completo,
+    cpf,
+    telefone,
+    cep,
+    rua,
+    numero,
+    complemento,
+    bairro,
+    cidade,
+    estado,
+  }) => {
     if (!supabase) {
       set({
         error:
@@ -149,6 +170,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false;
     }
 
+    const cleanCpf = cpf.replace(/\D/g, '');
+    const cleanPhone = telefone.replace(/\D/g, '');
+    const cleanCep = cep.replace(/\D/g, '');
+    const compPart = complemento ? `, ${complemento}` : '';
+    const endereco_padrao = `${rua}, ${numero}${compPart} - ${bairro}, ${cidade}/${estado} - CEP ${cleanCep}`;
+
     set({ loading: true, error: null });
     const { data, error } = await supabase.auth.signUp({
       email,
@@ -156,7 +183,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       options: {
         data: {
           nome_completo,
-          telefone,
+          cpf: cleanCpf,
+          telefone: cleanPhone,
           endereco_padrao,
         },
       },
@@ -165,6 +193,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (error) {
       set({ loading: false, error: error.message });
       return false;
+    }
+
+    // Garante persistência limpa em perfis_lunatika caso a sessão já esteja ativa
+    if (data.user && data.session) {
+      await supabase
+        .from('perfis_lunatika')
+        .upsert(
+          {
+            id: data.user.id,
+            nome_completo,
+            cpf: cleanCpf,
+            telefone: cleanPhone,
+            endereco_padrao,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
     }
 
     // Dispara e-mail temático de boas-vindas no backend FastAPI (best-effort)

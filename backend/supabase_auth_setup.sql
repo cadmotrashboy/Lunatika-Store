@@ -7,11 +7,15 @@
 CREATE TABLE IF NOT EXISTS public.perfis_lunatika (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   nome_completo TEXT NOT NULL DEFAULT '',
+  cpf TEXT DEFAULT '',
   telefone TEXT DEFAULT '',
   endereco_padrao TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.perfis_lunatika
+  ADD COLUMN IF NOT EXISTS cpf TEXT DEFAULT '';
 
 -- 2. Função e Trigger para criar o perfil automaticamente ao cadastrar em auth.users
 CREATE OR REPLACE FUNCTION public.handle_new_user_lunatika()
@@ -21,10 +25,11 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  INSERT INTO public.perfis_lunatika (id, nome_completo, telefone, endereco_padrao)
+  INSERT INTO public.perfis_lunatika (id, nome_completo, cpf, telefone, endereco_padrao)
   VALUES (
     NEW.id,
     COALESCE(NEW.raw_user_meta_data ->> 'nome_completo', ''),
+    COALESCE(NEW.raw_user_meta_data ->> 'cpf', ''),
     COALESCE(NEW.raw_user_meta_data ->> 'telefone', ''),
     COALESCE(NEW.raw_user_meta_data ->> 'endereco_padrao', '')
   )
