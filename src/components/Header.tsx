@@ -27,30 +27,30 @@ export function Header({
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${
+      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-200 ${
         scrolled
-          ? 'bg-black/75 backdrop-blur-xl border-b border-[#E0E6ED]/15 py-3 shadow-[0_10px_40px_rgba(0,0,0,0.85)]'
-          : 'bg-gradient-to-b from-black/80 via-black/40 to-transparent backdrop-blur-sm py-5 border-b border-transparent'
+          ? 'bg-black/95 backdrop-blur-md border-b-2 border-[#FFD700]/80 py-3'
+          : 'bg-black/80 backdrop-blur-sm py-4 border-b border-white/10'
       }`}
     >
       <div className="mx-auto flex max-w-7xl items-center justify-between px-6 lg:px-10">
         {/* Left Navigation */}
-        <nav className="hidden md:flex items-center gap-8 text-xs tracking-[0.22em] uppercase text-[#F5F5DC]/80">
+        <nav className="hidden md:flex items-center gap-8 text-xs font-bold tracking-[0.2em] uppercase text-[#F5F5DC]/85">
           <a
             href="#reliquias"
-            className="relative py-1 transition-colors hover:text-[#E0E6ED] after:absolute after:bottom-0 after:left-0 after:h-[1px] after:w-0 after:bg-[#E0E6ED] after:transition-all hover:after:w-full"
+            className="relative py-1 transition-colors hover:text-[#FFD700] after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-0 after:bg-[#FFD700] after:transition-all hover:after:w-full"
           >
             Mundo
           </a>
           <a
             href="#lancamentos"
-            className="relative py-1 transition-colors hover:text-[#E0E6ED] after:absolute after:bottom-0 after:left-0 after:h-[1px] after:w-0 after:bg-[#E0E6ED] after:transition-all hover:after:w-full"
+            className="relative py-1 transition-colors hover:text-[#FFD700] after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-0 after:bg-[#FFD700] after:transition-all hover:after:w-full"
           >
             Lançamentos
           </a>
           <a
             href="#impressao-3d"
-            className="relative py-1 transition-colors hover:text-[#E0E6ED] after:absolute after:bottom-0 after:left-0 after:h-[1px] after:w-0 after:bg-[#E0E6ED] after:transition-all hover:after:w-full"
+            className="relative py-1 transition-colors hover:text-[#FFD700] after:absolute after:bottom-0 after:left-0 after:h-[2px] after:w-0 after:bg-[#FFD700] after:transition-all hover:after:w-full"
           >
             Forja 3D
           </a>
@@ -61,62 +61,46 @@ export function Header({
           type="button"
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
           aria-label="Abrir menu"
-          className="md:hidden text-[#E0E6ED] p-1.5 hover:text-white transition-colors"
+          className="md:hidden text-[#F5F5DC] p-1.5 hover:text-[#FFD700] transition-colors cursor-pointer"
         >
           {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
 
-        {/* Centered Stylized Lunar Logo */}
+        {/* Centered Official Lettering Logo (inverted to pure white on black) */}
         <a
           href="#hero"
-          className="group flex flex-col items-center justify-center text-center"
+          aria-label="Lunátika Store — Início"
+          className="group flex items-center justify-center"
         >
-          <div className="flex items-center gap-2.5">
-            {/* Subtle Crescent Moon Emblem */}
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              className="text-[#E0E6ED] transition-transform duration-500 group-hover:rotate-[-12deg] drop-shadow-[0_0_8px_rgba(224,230,237,0.6)]"
-            >
-              <path
-                d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"
-                fill="currentColor"
-                fillOpacity="0.9"
-              />
-            </svg>
-            <span className="font-display text-xl sm:text-2xl font-semibold tracking-[0.26em] text-[#F5F5DC] group-hover:text-white transition-colors">
-              LUNÁTIKA
-            </span>
-          </div>
-          <span className="mt-0.5 text-[9px] tracking-[0.45em] uppercase text-[#E0E6ED]/60">
-            STORE • NOCTURNE
-          </span>
+          <img
+            src="/brand/lettering_preto.png"
+            alt="Lunátika Store"
+            className="h-7 sm:h-9 w-auto object-contain filter invert transition-transform duration-150 group-hover:scale-105"
+          />
         </a>
 
         {/* Right Action Icons */}
-        <div className="flex items-center gap-4 sm:gap-6">
+        <div className="flex items-center gap-4 sm:gap-5">
           <button
             type="button"
             onClick={onOpenSearch}
             aria-label="Buscar relíquias"
-            className="text-[#F5F5DC]/80 hover:text-[#E0E6ED] transition-colors p-1.5 cursor-pointer"
+            className="text-[#F5F5DC]/85 hover:text-[#FFD700] transition-colors p-1.5 cursor-pointer"
           >
-            <Search className="h-[18px] w-[18px]" strokeWidth={1.6} />
+            <Search className="h-[18px] w-[18px]" strokeWidth={2} />
           </button>
 
           <button
             type="button"
             onClick={onOpenAccount}
             aria-label={isAuthenticated ? 'Abrir O Santuário' : 'Entrar ou Cadastrar'}
-            className="relative inline-flex text-[#F5F5DC]/80 hover:text-[#E0E6ED] transition-colors p-1.5 cursor-pointer"
+            className="relative inline-flex text-[#F5F5DC]/85 hover:text-[#FFD700] transition-colors p-1.5 cursor-pointer"
           >
-            <User className="h-[18px] w-[18px]" strokeWidth={1.6} />
+            <User className="h-[18px] w-[18px]" strokeWidth={2} />
             {isAuthenticated && (
               <span
                 aria-hidden="true"
-                className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[#6A0DAD] shadow-[0_0_8px_#6A0DAD]"
+                className="absolute top-1 right-1 h-2 w-2 bg-[#FFD700]"
               />
             )}
           </button>
@@ -125,15 +109,15 @@ export function Header({
             type="button"
             onClick={onOpenCart}
             aria-label="Abrir carrinho"
-            className="relative flex items-center gap-2 text-[#F5F5DC]/90 hover:text-[#E0E6ED] transition-colors p-1.5 cursor-pointer"
+            className="relative flex items-center gap-2 text-[#F5F5DC]/90 hover:text-[#FFD700] transition-colors p-1.5 cursor-pointer"
           >
-            <ShoppingBag className="h-[18px] w-[18px]" strokeWidth={1.6} />
+            <ShoppingBag className="h-[18px] w-[18px]" strokeWidth={2} />
             {cartCount > 0 && (
               <motion.span
                 key={cartCount}
-                initial={{ scale: 0.6, opacity: 0 }}
+                initial={{ scale: 0.7, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#8A0303] px-1 text-[10px] font-semibold text-[#F5F5DC] shadow-[0_0_10px_rgba(138,3,3,0.8)]"
+                className="flex h-4 min-w-4 items-center justify-center bg-[#D30000] px-1 text-[10px] font-extrabold text-white"
               >
                 {cartCount}
               </motion.span>
@@ -145,36 +129,36 @@ export function Header({
       {/* Mobile Nav Dropdown */}
       {mobileMenuOpen && (
         <motion.div
-          initial={{ opacity: 0, y: -10 }}
+          initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="md:hidden border-t border-[#E0E6ED]/10 bg-black/95 backdrop-blur-xl px-6 py-5"
+          className="md:hidden border-t border-white/15 bg-black px-6 py-5"
         >
-          <div className="flex flex-col gap-4 text-xs tracking-[0.25em] uppercase text-[#F5F5DC]/85">
+          <div className="flex flex-col gap-4 text-xs font-bold tracking-[0.22em] uppercase text-[#F5F5DC]">
             <a
               href="#reliquias"
               onClick={() => setMobileMenuOpen(false)}
-              className="py-1 hover:text-[#E0E6ED]"
+              className="py-1 hover:text-[#FFD700]"
             >
               Mundo
             </a>
             <a
               href="#lancamentos"
               onClick={() => setMobileMenuOpen(false)}
-              className="py-1 hover:text-[#E0E6ED]"
+              className="py-1 hover:text-[#FFD700]"
             >
               Lançamentos
             </a>
             <a
               href="#impressao-3d"
               onClick={() => setMobileMenuOpen(false)}
-              className="py-1 hover:text-[#E0E6ED]"
+              className="py-1 hover:text-[#FFD700]"
             >
               Forja 3D
             </a>
             <a
               href="#pacto"
               onClick={() => setMobileMenuOpen(false)}
-              className="py-1 hover:text-[#E0E6ED]"
+              className="py-1 text-[#FFD700] hover:text-[#D30000]"
             >
               Assinar o Pacto
             </a>

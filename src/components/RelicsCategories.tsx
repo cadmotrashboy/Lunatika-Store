@@ -39,7 +39,7 @@ export function RelicsCategories({ onSelectCategory }: RelicsCategoriesProps) {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: '-80px' }}
               transition={{ duration: 0.75, delay: idx * 0.14 }}
-              className="group relative flex aspect-[3/4] w-full flex-col justify-end overflow-hidden rounded-sm border border-[#E0E6ED]/12 bg-[#121212] text-left cursor-pointer transition-all duration-500 hover:border-[#E0E6ED]/45 hover:shadow-[0_0_50px_-12px_rgba(224,230,237,0.28)]"
+              className="punk-card group relative flex aspect-[3/4] w-full flex-col justify-end overflow-hidden bg-[#0A0A0A] text-left cursor-pointer"
             >
               {/* Background Image */}
               <img

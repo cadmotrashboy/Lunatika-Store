@@ -101,11 +101,11 @@ export function LaunchShelf({
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, margin: '-40px' }}
                 transition={{ duration: 0.6, delay: idx * 0.08 }}
-                className="group relative flex w-[290px] sm:w-[320px] shrink-0 snap-start flex-col justify-between rounded-sm border border-[#E0E6ED]/10 bg-black/55 p-5 backdrop-blur-sm transition-all duration-500 hover:border-[#E0E6ED]/35 hover:bg-black/80"
+                className="punk-card group relative flex w-[290px] sm:w-[320px] shrink-0 snap-start flex-col justify-between bg-[#0A0A0A] p-5"
               >
                 {/* Badge */}
                 {product.badge && (
-                  <span className="absolute top-4 left-4 z-20 rounded-xs bg-[#8A0303] px-2.5 py-1 text-[9px] font-semibold tracking-[0.22em] uppercase text-[#F5F5DC] shadow-[0_0_14px_rgba(138,3,3,0.65)]">
+                  <span className="absolute top-4 left-4 z-20 bg-[#D30000] px-2.5 py-1 text-[9px] font-extrabold tracking-[0.22em] uppercase text-white">
                     {product.badge}
                   </span>
                 )}
@@ -160,14 +160,14 @@ export function LaunchShelf({
                     )}
                   </div>
 
-                  {/* Buy Button with Silver-Glow Micro-Interaction */}
+                  {/* Buy Button — Acid Yellow -> Blood Red Hover */}
                   <button
                     type="button"
                     onClick={() => handleAdd(product)}
-                    className={`relative mt-5 flex w-full items-center justify-center gap-2 overflow-hidden rounded-xs border py-3 text-[11px] font-semibold tracking-[0.24em] uppercase transition-all duration-300 cursor-pointer ${
+                    className={`relative mt-5 flex w-full items-center justify-center gap-2 overflow-hidden rounded-none border-2 py-3 text-[11px] font-extrabold tracking-[0.22em] uppercase transition-colors duration-150 cursor-pointer ${
                       isFlashing
-                        ? 'border-[#E0E6ED] bg-[#E0E6ED]/20 text-white shadow-[0_0_25px_rgba(224,230,237,0.55)]'
-                        : 'border-[#E0E6ED]/25 bg-[#1A1A1A] text-[#F5F5DC] hover:border-[#E0E6ED]/70 hover:bg-[#6A0DAD] hover:text-white'
+                        ? 'border-[#FFD700] bg-black text-[#FFD700]'
+                        : 'border-[#FFD700] bg-[#FFD700] text-black hover:border-[#D30000] hover:bg-[#D30000] hover:text-white'
                     }`}
                   >
                     {isFlashing && (

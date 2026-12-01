@@ -77,6 +77,9 @@ export function App() {
 
   return (
     <div className="relative min-h-screen bg-black text-[#F5F5DC]">
+      {/* Overlay global de ruído / granulado estilo fanzine */}
+      <div aria-hidden="true" className="grunge-noise-overlay" />
+
       <StardustParallax />
 
       <Header

@@ -95,24 +95,23 @@ export function HeroSection() {
           impressão 3D de alta precisão para quem habita o terror, a fantasia e o extraordinário.
         </motion.p>
 
-        {/* Pulsing CTA + Secondary Link */}
+        {/* Acid Yellow Primary CTA + Dry Outline Secondary */}
         <motion.div
           initial={{ opacity: 0, y: 22 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 1, delay: 0.45, ease: 'easeOut' }}
-          className="mt-10 flex flex-col sm:flex-row items-center gap-4 sm:gap-6"
+          className="mt-10 flex flex-col sm:flex-row items-center gap-4 sm:gap-5"
         >
           <a
             href="#lancamentos"
-            className="animate-lunar-pulse group relative inline-flex items-center justify-center overflow-hidden rounded-sm border border-[#E0E6ED]/30 bg-[#8A0303] px-9 py-4 text-xs font-semibold tracking-[0.28em] uppercase text-[#F5F5DC] transition-all duration-300 hover:bg-[#A30505] hover:border-[#E0E6ED]/70"
+            className="btn-acid inline-flex items-center justify-center px-9 py-4 text-xs tracking-[0.24em] uppercase"
           >
-            <span className="relative z-10">Invoque o Seu</span>
-            <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-[#E0E6ED]/25 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+            Invoque o Seu
           </a>
 
           <a
             href="#reliquias"
-            className="inline-flex items-center gap-2 rounded-sm border border-[#E0E6ED]/25 bg-black/50 px-8 py-4 text-xs font-medium tracking-[0.26em] uppercase text-[#E0E6ED] backdrop-blur-md transition-all duration-300 hover:border-[#E0E6ED]/70 hover:bg-[#121212]"
+            className="inline-flex items-center gap-2 rounded-none border-2 border-[#F5F5DC]/35 bg-black/70 px-8 py-4 text-xs font-bold tracking-[0.24em] uppercase text-[#F5F5DC] transition-colors duration-150 hover:border-[#FFD700] hover:text-[#FFD700]"
           >
             Explore a Noite
           </a>

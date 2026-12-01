@@ -15,11 +15,19 @@ export function Footer() {
   return (
     <footer
       id="pacto"
-      className="bg-grimoire-sky relative z-20 border-t border-[#E0E6ED]/15 pt-24 pb-12 text-[#F5F5DC]/80"
+      className="bg-grimoire-sky relative z-20 overflow-hidden border-t-2 border-[#FFD700]/40 pt-24 pb-12 text-[#F5F5DC]/80"
     >
-      <div className="mx-auto max-w-7xl px-6 lg:px-10">
+      {/* Marca d'água decorativa do Lobo Branco em baixa opacidade */}
+      <img
+        src="/brand/lobo_branco.png"
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none absolute right-6 bottom-6 h-72 w-auto opacity-[0.06] select-none"
+      />
+
+      <div className="relative z-10 mx-auto max-w-7xl px-6 lg:px-10">
         {/* Newsletter — "Assinar o Pacto" */}
-        <div className="mb-20 rounded-sm border border-[#E0E6ED]/15 bg-black/60 p-8 sm:p-12 backdrop-blur-md">
+        <div className="mb-20 rounded-none border border-[#F5F5DC]/20 bg-[#0A0A0A] p-8 sm:p-12">
           <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
             <div className="lg:col-span-6">
               <div className="inline-flex items-center gap-2 text-[10px] tracking-[0.34em] uppercase text-[#E0E6ED]/65">
@@ -58,9 +66,9 @@ export function Footer() {
                   />
                   <button
                     type="submit"
-                    className="rounded-xs border border-[#E0E6ED]/30 bg-[#8A0303] px-7 py-3.5 text-xs font-semibold tracking-[0.26em] uppercase text-[#F5F5DC] transition-all hover:bg-[#A30505] hover:border-[#E0E6ED]/70 cursor-pointer"
+                    className="btn-acid px-7 py-3.5 text-xs tracking-[0.24em] uppercase cursor-pointer"
                   >
-                    Selar Pacto
+                    Assinar o Pacto
                   </button>
                 </form>
               )}
@@ -207,6 +215,20 @@ export function Footer() {
               </li>
             </ul>
           </div>
+        </div>
+
+        {/* Centered White Wolf Emblem */}
+        <div className="mt-10 flex flex-col items-center justify-center gap-3 pb-4">
+          <img
+            src="/brand/lobo_branco.png"
+            alt="Mascote Lobo Lunátika"
+            className="h-20 w-auto object-contain opacity-90"
+          />
+          <img
+            src="/brand/lettering_preto.png"
+            alt="Lunátika Store"
+            className="h-5 w-auto object-contain filter invert opacity-75"
+          />
         </div>
 
         {/* Bottom Copyright */}

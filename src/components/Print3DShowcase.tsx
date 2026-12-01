@@ -183,10 +183,10 @@ export function Print3DShowcase({ onAddToCart }: Print3DShowcaseProps) {
               <button
                 type="button"
                 onClick={handleAddFeatured}
-                className={`relative flex-1 inline-flex items-center justify-center gap-2.5 overflow-hidden rounded-xs border px-7 py-4 text-xs font-semibold tracking-[0.25em] uppercase transition-all duration-300 cursor-pointer ${
+                className={`relative flex-1 inline-flex items-center justify-center gap-2.5 overflow-hidden rounded-none border-2 px-7 py-4 text-xs font-extrabold tracking-[0.22em] uppercase transition-colors duration-150 cursor-pointer ${
                   addedFlash
-                    ? 'border-[#E0E6ED] bg-[#E0E6ED]/20 text-white shadow-[0_0_28px_rgba(224,230,237,0.55)]'
-                    : 'border-[#E0E6ED]/30 bg-[#8A0303] text-[#F5F5DC] hover:bg-[#A30505] hover:border-[#E0E6ED]/70'
+                    ? 'border-[#FFD700] bg-black text-[#FFD700]'
+                    : 'border-[#FFD700] bg-[#FFD700] text-black hover:bg-[#D30000] hover:border-[#D30000] hover:text-white'
                 }`}
               >
                 {addedFlash && (

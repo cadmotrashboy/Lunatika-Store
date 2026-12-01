@@ -2,15 +2,13 @@
 
 @theme {
   --font-serif: "Cinzel", Georgia, serif;
-  --font-sans: "Montserrat", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
 
   --color-obsidian: #000000;
-  --color-charcoal: #121212;
-  --color-midnight: #0B0F19;
-  --color-graphite: #1A1A1A;
-  --color-lunar: #E0E6ED;
-  --color-crimson: #8A0303;
-  --color-amethyst: #6A0DAD;
+  --color-charcoal: #0A0A0A;
+  --color-graphite: #141414;
+  --color-acid: #FFD700;
+  --color-blood: #D30000;
   --color-bone: #F5F5DC;
 }
 
@@ -32,7 +30,7 @@
   }
 }
 
-/* Custom Scrollbar - Nocturnal Silver */
+/* Custom Scrollbar — Punk Acid Yellow */
 ::-webkit-scrollbar {
   width: 6px;
 }
@@ -40,56 +38,70 @@
   background: #000000;
 }
 ::-webkit-scrollbar-thumb {
-  background: #262933;
-  border-radius: 3px;
+  background: #222222;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #E0E6ED;
+  background: #FFD700;
 }
 
-/* Subtle Dark Parchment & Cosmic Dust Texture */
+/* Global Fanzine / Grunge Film-Grain Noise Overlay */
+.grunge-noise-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.055;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+  mix-blend-mode: overlay;
+}
+
+/* Raw Underground Zine Surface */
 .bg-parchment-cosmic {
-  background-color: #08090D;
+  background-color: #0A0A0A;
   background-image:
-    radial-gradient(ellipse at 20% 20%, rgba(106, 13, 173, 0.08) 0%, transparent 50%),
-    radial-gradient(ellipse at 80% 80%, rgba(138, 3, 3, 0.08) 0%, transparent 50%),
-    radial-gradient(rgba(224, 230, 237, 0.14) 1px, transparent 1px),
-    radial-gradient(rgba(224, 230, 237, 0.08) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 48px 48px, 24px 24px;
-  background-position: 0 0, 0 0, 0 0, 12px 12px;
+    radial-gradient(rgba(255, 215, 0, 0.06) 1px, transparent 1px),
+    radial-gradient(rgba(211, 0, 0, 0.07) 1px, transparent 1px);
+  background-size: 40px 40px, 24px 24px;
+  background-position: 0 0, 12px 12px;
 }
 
-/* Faded Starry Sky / Grimoire Endpaper Texture for Footer */
+/* Footer Zine Dark Surface */
 .bg-grimoire-sky {
-  background-color: #040508;
+  background-color: #050505;
   background-image:
-    radial-gradient(ellipse at 50% 0%, rgba(11, 15, 25, 0.9) 0%, #000000 75%),
-    radial-gradient(rgba(224, 230, 237, 0.25) 1px, transparent 1px),
-    radial-gradient(rgba(245, 245, 220, 0.12) 1px, transparent 1px);
-  background-size: 100% 100%, 90px 90px, 53px 53px;
-  background-position: 0 0, 10px 20px, 35px 40px;
+    linear-gradient(180deg, #0A0A0A 0%, #000000 100%);
 }
 
-/* Moonlight Directional Glow */
-.moonlight-glow {
-  box-shadow: 0 0 40px -10px rgba(224, 230, 237, 0.18);
+/* Tactile Dry Punk Outline Hover Utility */
+.punk-card {
+  border-radius: 0px;
+  border: 1px solid rgba(245, 245, 220, 0.14);
+  transition: border-color 120ms linear, outline-color 120ms linear, transform 120ms linear;
+}
+.punk-card:hover {
+  border-color: #FFD700;
+  outline: 2px solid #FFD700;
+  outline-offset: -1px;
 }
 
-/* Pulsing CTA Keyframe */
-@keyframes lunarPulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(138, 3, 3, 0.55), 0 0 24px rgba(224, 230, 237, 0.15);
-  }
-  50% {
-    box-shadow: 0 0 0 12px rgba(138, 3, 3, 0), 0 0 36px rgba(224, 230, 237, 0.3);
-  }
+/* Acid Yellow Primary CTA */
+.btn-acid {
+  border-radius: 0px;
+  background-color: #FFD700;
+  color: #000000;
+  border: 2px solid #FFD700;
+  font-weight: 800;
+  transition: background-color 120ms linear, color 120ms linear, border-color 120ms linear;
+}
+.btn-acid:hover {
+  background-color: #D30000;
+  border-color: #D30000;
+  color: #FFFFFF;
 }
 
-.animate-lunar-pulse {
-  animation: lunarPulse 2.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-/* Silver Shimmer Sweep on Cart Add */
+/* Dry Silver/Acid Flash on Cart Add */
 @keyframes silverFlash {
   0% {
     transform: translateX(-120%) skewX(-20deg);
@@ -105,25 +117,5 @@
 }
 
 .animate-silver-flash {
-  animation: silverFlash 0.7s ease-out forwards;
-}
-
-/* Animated Mist for Category Cards */
-@keyframes mistDrift {
-  0% {
-    transform: translateX(-10%) translateY(0) scale(1);
-    opacity: 0.25;
-  }
-  50% {
-    transform: translateX(8%) translateY(-6%) scale(1.08);
-    opacity: 0.5;
-  }
-  100% {
-    transform: translateX(-10%) translateY(0) scale(1);
-    opacity: 0.25;
-  }
-}
-
-.animate-mist {
-  animation: mistDrift 8s ease-in-out infinite;
+  animation: silverFlash 0.55s ease-out forwards;
 }
