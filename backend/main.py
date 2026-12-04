@@ -163,18 +163,40 @@ class WelcomeEmailRequest(BaseModel):
     nome_completo: str = Field("Viajante Noturno", description="Nome completo")
 
 
-class AsaasCheckoutRequest(BaseModel):
+class CreditCardData(BaseModel):
+    holderName: str = Field(..., min_length=2, description="Nome impresso no cartão")
+    number: str = Field(..., min_length=13, description="Número do cartão")
+    expiryMonth: str = Field(..., min_length=1, max_length=2, description="Mês de validade (MM)")
+    expiryYear: str = Field(..., min_length=4, max_length=4, description="Ano de validade (YYYY)")
+    ccv: str = Field(..., min_length=3, max_length=4, description="Código de segurança (CVV/CCV)")
+
+
+class CreditCardHolderInfo(BaseModel):
+    name: str = Field(..., min_length=2)
+    email: str = Field(...)
+    cpfCnpj: str = Field(...)
+    postalCode: str = Field(...)
+    addressNumber: str = Field(...)
+    phone: str = Field(...)
+    addressComplement: Optional[str] = None
+
+
+class ProcessarPagamentoRequest(BaseModel):
+    billingType: str = Field(
+        ...,
+        pattern="^(PIX|CREDIT_CARD)$",
+        description="Forma de pagamento obrigatória: PIX ou CREDIT_CARD",
+    )
     nome_completo: str = Field(..., min_length=2)
     cpf: str = Field(..., description="CPF ou CNPJ do cliente")
     email: str = Field(..., description="E-mail do cliente")
     telefone: str = Field(..., description="WhatsApp do cliente com DDD")
-    valor: float = Field(..., gt=0, description="Valor total da compra em BRL")
+    valor: float = Field(..., gt=0, description="Valor total do carrinho em BRL")
     descricao: str = Field("Pedido Lunátika Store", description="Resumo dos itens")
-    billing_type: str = Field(
-        "UNDEFINED",
-        description="UNDEFINED (PIX + Cartão na tela do Asaas), PIX ou CREDIT_CARD",
-    )
     user_id: Optional[str] = Field(None, description="UUID do usuário Supabase")
+    # Obrigatórios apenas quando billingType == "CREDIT_CARD"
+    creditCard: Optional[CreditCardData] = None
+    creditCardHolderInfo: Optional[CreditCardHolderInfo] = None
 
 
 class AsaasWebhookPayload(BaseModel):
@@ -566,11 +588,32 @@ async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/pagamentos/checkout", status_code=status.HTTP_200_OK, tags=["Pagamentos"])
-async def criar_checkout_asaas(payload: AsaasCheckoutRequest) -> dict[str, Any]:
+def extract_asaas_error_description(response: httpx.Response) -> str:
+    """Extrai o campo `description` do primeiro erro retornado pela API v3 do Asaas."""
+    try:
+        data = response.json()
+        errors = data.get("errors")
+        if isinstance(errors, list) and errors:
+            desc = errors[0].get("description")
+            if desc:
+                return str(desc)
+        if isinstance(data, dict) and data.get("message"):
+            return str(data["message"])
+    except Exception:
+        pass
+    return response.text or "Transação não autorizada pelo emissor."
+
+
+@app.post("/pagamento/processar", status_code=status.HTTP_200_OK, tags=["Pagamentos"])
+async def processar_pagamento(
+    payload: ProcessarPagamentoRequest, request: Request
+) -> dict[str, Any]:
     """
-    Cria ou localiza o cliente no Asaas e gera a cobrança (PIX, Cartão de Crédito/Débito),
-    retornando a URL oficial de pagamento (invoiceUrl) e QR Code PIX quando aplicável.
+    Rota híbrida de pagamento Asaas (API v3) para PIX e Cartão de Crédito:
+    - billingType == "PIX": cria cobrança PIX, consulta /pixQrCode e retorna encodedImage, payload e id.
+    - billingType == "CREDIT_CARD": envia creditCard + creditCardHolderInfo para captura imediata
+      e retorna status (CONFIRMED, AUTHORIZED, DECLINED, etc.) e id.
+    Sempre envia `externalReference` com o telefone limpo do cliente para o webhook pós-venda.
     """
     if not ASAAS_API_KEY:
         raise HTTPException(
@@ -585,8 +628,18 @@ async def criar_checkout_asaas(payload: AsaasCheckoutRequest) -> dict[str, Any]:
     if len(cpf_clean) not in (11, 14):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="CPF/CNPJ inválido para emissão de cobrança no Asaas.",
+            detail="As forças ocultas recusaram esta transação: CPF/CNPJ inválido.",
         )
+
+    if payload.billingType == "CREDIT_CARD":
+        if not payload.creditCard or not payload.creditCardHolderInfo:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "As forças ocultas recusaram esta transação: "
+                    "dados do cartão (creditCard e creditCardHolderInfo) são obrigatórios."
+                ),
+            )
 
     asaas_headers = {
         "access_token": ASAAS_API_KEY,
@@ -595,8 +648,8 @@ async def criar_checkout_asaas(payload: AsaasCheckoutRequest) -> dict[str, Any]:
     }
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            # 1. Busca cliente existente por CPF/CNPJ ou cria um novo
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            # 1. Busca cliente existente por CPF/CNPJ ou cria um novo no Asaas
             search_resp = await client.get(
                 f"{ASAAS_BASE_URL}/customers",
                 params={"cpfCnpj": cpf_clean},
@@ -621,17 +674,44 @@ async def criar_checkout_asaas(payload: AsaasCheckoutRequest) -> dict[str, Any]:
                 create_cust_resp.raise_for_status()
                 customer_id = create_cust_resp.json()["id"]
 
-            # 2. Cria a cobrança (UNDEFINED permite PIX, Cartão de Crédito e Débito no link do Asaas)
+            # 2. Monta payload da cobrança (externalReference = telefone do cliente para o Webhook)
             due_date = (datetime.utcnow() + timedelta(days=1)).strftime("%Y-%m-%d")
-            payment_body = {
+            payment_body: dict[str, Any] = {
                 "customer": customer_id,
-                "billingType": payload.billing_type,
+                "billingType": payload.billingType,
                 "value": round(payload.valor, 2),
                 "dueDate": due_date,
                 "description": payload.descricao[:500],
                 "externalReference": phone_clean,
             }
 
+            if payload.billingType == "CREDIT_CARD" and payload.creditCard and payload.creditCardHolderInfo:
+                cc = payload.creditCard
+                holder = payload.creditCardHolderInfo
+                payment_body["creditCard"] = {
+                    "holderName": cc.holderName.strip(),
+                    "number": sanitize_digits(cc.number),
+                    "expiryMonth": cc.expiryMonth.zfill(2),
+                    "expiryYear": cc.expiryYear,
+                    "ccv": sanitize_digits(cc.ccv),
+                }
+                payment_body["creditCardHolderInfo"] = {
+                    "name": holder.name.strip(),
+                    "email": holder.email.strip(),
+                    "cpfCnpj": sanitize_digits(holder.cpfCnpj),
+                    "postalCode": sanitize_digits(holder.postalCode),
+                    "addressNumber": holder.addressNumber.strip(),
+                    "phone": sanitize_digits(holder.phone),
+                    **(
+                        {"addressComplement": holder.addressComplement}
+                        if holder.addressComplement
+                        else {}
+                    ),
+                }
+                if request.client and request.client.host:
+                    payment_body["remoteIp"] = request.client.host
+
+            # 3. Cria a cobrança no Asaas (POST /payments)
             pay_resp = await client.post(
                 f"{ASAAS_BASE_URL}/payments",
                 headers=asaas_headers,
@@ -641,49 +721,62 @@ async def criar_checkout_asaas(payload: AsaasCheckoutRequest) -> dict[str, Any]:
             payment_data = pay_resp.json()
 
             payment_id = payment_data.get("id")
-            invoice_url = payment_data.get("invoiceUrl")
+            payment_status = payment_data.get("status", "PENDING")
 
-            # 3. Se for PIX direto, busca o QR Code e Copia e Cola
-            pix_qr_base64 = None
-            pix_payload = None
-            if payload.billing_type == "PIX" and payment_id:
+            # Regra 1: PIX -> busca QR Code e Copia e Cola
+            if payload.billingType == "PIX":
                 qr_resp = await client.get(
                     f"{ASAAS_BASE_URL}/payments/{payment_id}/pixQrCode",
                     headers=asaas_headers,
                 )
-                if qr_resp.is_success:
-                    qr_data = qr_resp.json()
-                    pix_qr_base64 = qr_data.get("encodedImage")
-                    pix_payload = qr_data.get("payload")
+                qr_resp.raise_for_status()
+                qr_data = qr_resp.json()
 
-        logger.info(
-            "Cobrança Asaas criada | payment_id=%s | valor=%.2f | billing=%s",
-            payment_id,
-            payload.valor,
-            payload.billing_type,
-        )
-        return {
-            "status": "created",
-            "payment_id": payment_id,
-            "invoice_url": invoice_url,
-            "pix_qr_code_base64": pix_qr_base64,
-            "pix_copia_e_cola": pix_payload,
-        }
+                logger.info(
+                    "Cobrança PIX gerada | id=%s | valor=%.2f",
+                    payment_id,
+                    payload.valor,
+                )
+                return {
+                    "id": payment_id,
+                    "billingType": "PIX",
+                    "status": payment_status,
+                    "encodedImage": qr_data.get("encodedImage"),
+                    "payload": qr_data.get("payload"),
+                    "invoiceUrl": payment_data.get("invoiceUrl"),
+                }
+
+            # Regra 2: CREDIT_CARD -> retorna status imediato da captura e id
+            logger.info(
+                "Cobrança Cartão processada | id=%s | status=%s | valor=%.2f",
+                payment_id,
+                payment_status,
+                payload.valor,
+            )
+            return {
+                "id": payment_id,
+                "billingType": "CREDIT_CARD",
+                "status": payment_status,
+                "invoiceUrl": payment_data.get("invoiceUrl"),
+            }
+
     except httpx.HTTPStatusError as exc:
-        logger.error(
-            "Asaas API retornou erro HTTP | status=%s | body=%s",
+        motivo = extract_asaas_error_description(exc.response)
+        logger.warning(
+            "Asaas recusou pagamento (%s) | HTTP %s | motivo=%s",
+            payload.billingType,
             exc.response.status_code,
-            exc.response.text,
+            motivo,
         )
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Erro ao gerar cobrança no Asaas: {exc.response.text}",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"As forças ocultas recusaram esta transação: {motivo}",
         ) from exc
     except Exception as exc:
-        logger.exception("Erro inesperado ao criar cobrança no Asaas: %s", str(exc))
+        logger.exception("Erro inesperado ao processar pagamento no Asaas: %s", str(exc))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Falha interna ao processar checkout no Asaas.",
+            detail="Falha interna ao processar pagamento na Lunátika Store.",
         ) from exc
 
 

@@ -58,28 +58,28 @@ export function CartDrawer({
         .map((i) => `${i.quantity}x ${i.product.name}`)
         .join(', ');
 
-      const res = await fetch('/api/pagamentos/checkout', {
+      const res = await fetch('/api/pagamento/processar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          billingType: 'PIX',
           nome_completo: nome,
           cpf,
           email: user.email || '',
           telefone: telefone || '11999999999',
           valor: subtotal,
           descricao,
-          billing_type: 'UNDEFINED',
           user_id: user.id,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || 'Não foi possível gerar o link de pagamento.');
+        throw new Error(data.detail || 'Não foi possível gerar o pagamento.');
       }
 
-      if (data.invoice_url) {
-        window.open(data.invoice_url, '_blank', 'noopener,noreferrer');
+      if (data.invoiceUrl) {
+        window.open(data.invoiceUrl, '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
       setCheckoutError(
