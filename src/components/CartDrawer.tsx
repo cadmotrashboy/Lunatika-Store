@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { X, Plus, Minus, Trash2, ShoppingBag } from 'lucide-react';
+import { X, Plus, Minus, Trash2, ShoppingBag, Loader2 } from 'lucide-react';
+import { useState } from 'react';
 import { formatBRL, type Product } from '../data/products';
+import { useAuthStore } from '../store/useAuthStore';
 
 export interface CartItem {
   product: Product;
@@ -13,6 +15,7 @@ interface CartDrawerProps {
   onClose: () => void;
   onUpdateQty: (id: string, delta: number) => void;
   onRemove: (id: string) => void;
+  onRequireAuth: () => void;
 }
 
 export function CartDrawer({
@@ -21,11 +24,71 @@ export function CartDrawer({
   onClose,
   onUpdateQty,
   onRemove,
+  onRequireAuth,
 }: CartDrawerProps) {
+  const { user, profile } = useAuthStore();
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+
   const subtotal = items.reduce(
     (acc, item) => acc + item.product.price * item.quantity,
     0
   );
+
+  const handleCheckout = async () => {
+    setCheckoutError(null);
+    if (!user) {
+      onClose();
+      onRequireAuth();
+      return;
+    }
+
+    const cpf = (profile?.cpf || (user.user_metadata?.cpf as string) || '').replace(/\D/g, '');
+    const telefone = (profile?.telefone || (user.user_metadata?.telefone as string) || '').replace(/\D/g, '');
+    const nome = profile?.nome_completo || (user.user_metadata?.nome_completo as string) || 'Cliente Lunátika';
+
+    if (cpf.length !== 11 && cpf.length !== 14) {
+      setCheckoutError('Complete seu CPF no cadastro para gerar o pagamento PIX/Cartão.');
+      return;
+    }
+
+    setCheckoutLoading(true);
+    try {
+      const descricao = items
+        .map((i) => `${i.quantity}x ${i.product.name}`)
+        .join(', ');
+
+      const res = await fetch('/api/pagamentos/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nome_completo: nome,
+          cpf,
+          email: user.email || '',
+          telefone: telefone || '11999999999',
+          valor: subtotal,
+          descricao,
+          billing_type: 'UNDEFINED',
+          user_id: user.id,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Não foi possível gerar o link de pagamento.');
+      }
+
+      if (data.invoice_url) {
+        window.open(data.invoice_url, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      setCheckoutError(
+        err instanceof Error ? err.message : 'Erro ao conectar com o Asaas.'
+      );
+    } finally {
+      setCheckoutLoading(false);
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -155,16 +218,25 @@ export function CartDrawer({
                 <p className="mt-1 text-[11px] text-[#F5F5DC]/45">
                   Frete calculado no ritual de finalização.
                 </p>
+                {checkoutError && (
+                  <p className="mt-2 text-xs font-medium text-[#D30000]">
+                    {checkoutError}
+                  </p>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    window.alert(
-                      'Ritual de checkout iniciado! Em breve sua relíquia partirá do santuário.'
-                    );
-                  }}
-                  className="mt-4 w-full rounded-xs border border-[#E0E6ED]/30 bg-[#8A0303] py-3.5 text-xs font-semibold tracking-[0.26em] uppercase text-[#F5F5DC] transition-all hover:bg-[#A30505] hover:border-[#E0E6ED]/70 cursor-pointer"
+                  disabled={checkoutLoading}
+                  onClick={handleCheckout}
+                  className="btn-acid mt-4 flex w-full items-center justify-center gap-2 py-3.5 text-xs tracking-[0.24em] uppercase cursor-pointer disabled:opacity-50"
                 >
-                  Finalizar Invocação
+                  {checkoutLoading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Gerando PIX / Cartão...</span>
+                    </>
+                  ) : (
+                    <span>Finalizar Invocação (PIX / Cartão)</span>
+                  )}
                 </button>
               </div>
             )}

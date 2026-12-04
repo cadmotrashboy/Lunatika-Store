@@ -60,6 +60,16 @@ EMAIL_FROM = os.getenv(
     "EMAIL_FROM", "Lunatika Store <santuario@lunatika.com.br>"
 ).strip()
 
+# Gateway de Pagamento Asaas (v3)
+ASAAS_API_KEY = os.getenv("ASAAS_API_KEY", "").strip()
+ASAAS_ENV = os.getenv("ASAAS_ENV", "production").strip().lower()
+ASAAS_WEBHOOK_TOKEN = os.getenv("ASAAS_WEBHOOK_TOKEN", "").strip()
+ASAAS_BASE_URL = (
+    "https://api-sandbox.asaas.com/v3"
+    if ASAAS_ENV == "sandbox"
+    else "https://api.asaas.com/v3"
+)
+
 
 def get_supabase_client() -> Client:
     if not SUPABASE_URL or not SUPABASE_KEY:
@@ -151,6 +161,20 @@ class AsaasPayment(BaseModel):
 class WelcomeEmailRequest(BaseModel):
     email: str = Field(..., description="E-mail do novo usuário")
     nome_completo: str = Field("Viajante Noturno", description="Nome completo")
+
+
+class AsaasCheckoutRequest(BaseModel):
+    nome_completo: str = Field(..., min_length=2)
+    cpf: str = Field(..., description="CPF ou CNPJ do cliente")
+    email: str = Field(..., description="E-mail do cliente")
+    telefone: str = Field(..., description="WhatsApp do cliente com DDD")
+    valor: float = Field(..., gt=0, description="Valor total da compra em BRL")
+    descricao: str = Field("Pedido Lunátika Store", description="Resumo dos itens")
+    billing_type: str = Field(
+        "UNDEFINED",
+        description="UNDEFINED (PIX + Cartão na tela do Asaas), PIX ou CREDIT_CARD",
+    )
+    user_id: Optional[str] = Field(None, description="UUID do usuário Supabase")
 
 
 class AsaasWebhookPayload(BaseModel):
@@ -542,6 +566,127 @@ async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
     }
 
 
+@app.post("/pagamentos/checkout", status_code=status.HTTP_200_OK, tags=["Pagamentos"])
+async def criar_checkout_asaas(payload: AsaasCheckoutRequest) -> dict[str, Any]:
+    """
+    Cria ou localiza o cliente no Asaas e gera a cobrança (PIX, Cartão de Crédito/Débito),
+    retornando a URL oficial de pagamento (invoiceUrl) e QR Code PIX quando aplicável.
+    """
+    if not ASAAS_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="ASAAS_API_KEY não configurada no servidor.",
+        )
+
+    from datetime import datetime, timedelta
+
+    cpf_clean = sanitize_digits(payload.cpf)
+    phone_clean = sanitize_digits(payload.telefone)
+    if len(cpf_clean) not in (11, 14):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="CPF/CNPJ inválido para emissão de cobrança no Asaas.",
+        )
+
+    asaas_headers = {
+        "access_token": ASAAS_API_KEY,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            # 1. Busca cliente existente por CPF/CNPJ ou cria um novo
+            search_resp = await client.get(
+                f"{ASAAS_BASE_URL}/customers",
+                params={"cpfCnpj": cpf_clean},
+                headers=asaas_headers,
+            )
+            search_resp.raise_for_status()
+            existing = search_resp.json().get("data", [])
+
+            if existing:
+                customer_id = existing[0]["id"]
+            else:
+                create_cust_resp = await client.post(
+                    f"{ASAAS_BASE_URL}/customers",
+                    headers=asaas_headers,
+                    json={
+                        "name": payload.nome_completo,
+                        "cpfCnpj": cpf_clean,
+                        "email": payload.email,
+                        "mobilePhone": phone_clean,
+                    },
+                )
+                create_cust_resp.raise_for_status()
+                customer_id = create_cust_resp.json()["id"]
+
+            # 2. Cria a cobrança (UNDEFINED permite PIX, Cartão de Crédito e Débito no link do Asaas)
+            due_date = (datetime.utcnow() + timedelta(days=1)).strftime("%Y-%m-%d")
+            payment_body = {
+                "customer": customer_id,
+                "billingType": payload.billing_type,
+                "value": round(payload.valor, 2),
+                "dueDate": due_date,
+                "description": payload.descricao[:500],
+                "externalReference": phone_clean,
+            }
+
+            pay_resp = await client.post(
+                f"{ASAAS_BASE_URL}/payments",
+                headers=asaas_headers,
+                json=payment_body,
+            )
+            pay_resp.raise_for_status()
+            payment_data = pay_resp.json()
+
+            payment_id = payment_data.get("id")
+            invoice_url = payment_data.get("invoiceUrl")
+
+            # 3. Se for PIX direto, busca o QR Code e Copia e Cola
+            pix_qr_base64 = None
+            pix_payload = None
+            if payload.billing_type == "PIX" and payment_id:
+                qr_resp = await client.get(
+                    f"{ASAAS_BASE_URL}/payments/{payment_id}/pixQrCode",
+                    headers=asaas_headers,
+                )
+                if qr_resp.is_success:
+                    qr_data = qr_resp.json()
+                    pix_qr_base64 = qr_data.get("encodedImage")
+                    pix_payload = qr_data.get("payload")
+
+        logger.info(
+            "Cobrança Asaas criada | payment_id=%s | valor=%.2f | billing=%s",
+            payment_id,
+            payload.valor,
+            payload.billing_type,
+        )
+        return {
+            "status": "created",
+            "payment_id": payment_id,
+            "invoice_url": invoice_url,
+            "pix_qr_code_base64": pix_qr_base64,
+            "pix_copia_e_cola": pix_payload,
+        }
+    except httpx.HTTPStatusError as exc:
+        logger.error(
+            "Asaas API retornou erro HTTP | status=%s | body=%s",
+            exc.response.status_code,
+            exc.response.text,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Erro ao gerar cobrança no Asaas: {exc.response.text}",
+        ) from exc
+    except Exception as exc:
+        logger.exception("Erro inesperado ao criar cobrança no Asaas: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha interna ao processar checkout no Asaas.",
+        ) from exc
+
+
 @app.post("/emails/boas-vindas", status_code=status.HTTP_200_OK, tags=["E-mails"])
 async def enviar_boas_vindas(payload: WelcomeEmailRequest) -> dict[str, str]:
     """Dispara o e-mail temático de boas-vindas ao criar conta na Lunátika Store."""
@@ -580,6 +725,16 @@ async def asaas_webhook(
         payload.event,
         request.client.host if request.client else "unknown",
     )
+
+    # Validação opcional do token de segurança configurado no Webhook do Asaas
+    if ASAAS_WEBHOOK_TOKEN:
+        incoming_token = request.headers.get("asaas-access-token", "").strip()
+        if incoming_token != ASAAS_WEBHOOK_TOKEN:
+            logger.warning("Webhook Asaas rejeitado: token inválido.")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token de autenticação do Webhook inválido.",
+            )
 
     # Aceita PIX/Débito (PAYMENT_RECEIVED) e Cartão de Crédito aprovado (PAYMENT_CONFIRMED)
     if payload.event not in ("PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"):

@@ -109,6 +109,7 @@ export function App() {
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemove={handleRemove}
+        onRequireAuth={() => setAuthOpen(true)}
       />
 
       <SearchModal
