@@ -581,9 +581,10 @@ async def asaas_webhook(
         request.client.host if request.client else "unknown",
     )
 
-    if payload.event != "PAYMENT_RECEIVED":
+    # Aceita PIX/Débito (PAYMENT_RECEIVED) e Cartão de Crédito aprovado (PAYMENT_CONFIRMED)
+    if payload.event not in ("PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"):
         logger.info(
-            "Evento '%s' ignorado (aguardando apenas PAYMENT_RECEIVED).",
+            "Evento '%s' ignorado (aguardando PAYMENT_RECEIVED ou PAYMENT_CONFIRMED).",
             payload.event,
         )
         return {
