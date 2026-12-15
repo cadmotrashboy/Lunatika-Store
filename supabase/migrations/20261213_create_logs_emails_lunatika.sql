@@ -16,6 +16,7 @@ CREATE INDEX IF NOT EXISTS idx_logs_emails_lunatika_enviado_em
 ALTER TABLE public.logs_emails_lunatika ENABLE ROW LEVEL SECURITY;
 
 -- Leitura permitida apenas para usuários autenticados (ex.: admin no painel)
+DROP POLICY IF EXISTS "Permitir leitura de logs para usuarios autenticados" ON public.logs_emails_lunatika;
 CREATE POLICY "Permitir leitura de logs para usuarios autenticados"
   ON public.logs_emails_lunatika
   FOR SELECT
@@ -23,6 +24,7 @@ CREATE POLICY "Permitir leitura de logs para usuarios autenticados"
   USING (true);
 
 -- Inserção permitida para service_role (backend FastAPI)
+DROP POLICY IF EXISTS "Permitir insercao de logs pelo backend service_role" ON public.logs_emails_lunatika;
 CREATE POLICY "Permitir insercao de logs pelo backend service_role"
   ON public.logs_emails_lunatika
   FOR INSERT

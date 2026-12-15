@@ -20,6 +20,7 @@ ON CONFLICT (email) DO NOTHING;
 ALTER TABLE public.admins_lunatika ENABLE ROW LEVEL SECURITY;
 
 -- Usuários autenticados podem consultar se seu e-mail está na lista de admins
+DROP POLICY IF EXISTS "Permitir leitura de admins para usuarios autenticados" ON public.admins_lunatika;
 CREATE POLICY "Permitir leitura de admins para usuarios autenticados"
   ON public.admins_lunatika
   FOR SELECT
@@ -27,6 +28,7 @@ CREATE POLICY "Permitir leitura de admins para usuarios autenticados"
   USING (true);
 
 -- Escrita apenas via service_role (backend FastAPI)
+DROP POLICY IF EXISTS "Permitir gerencia de admins pelo backend service_role" ON public.admins_lunatika;
 CREATE POLICY "Permitir gerencia de admins pelo backend service_role"
   ON public.admins_lunatika
   FOR ALL

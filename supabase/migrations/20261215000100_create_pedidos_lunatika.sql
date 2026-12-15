@@ -91,6 +91,7 @@ CREATE TRIGGER trg_pedidos_lunatika_updated_at
 ALTER TABLE public.pedidos_lunatika ENABLE ROW LEVEL SECURITY;
 
 -- Cliente autenticado vê apenas os próprios pedidos
+DROP POLICY IF EXISTS "Cliente visualiza proprios pedidos" ON public.pedidos_lunatika;
 CREATE POLICY "Cliente visualiza proprios pedidos"
   ON public.pedidos_lunatika
   FOR SELECT
@@ -98,6 +99,7 @@ CREATE POLICY "Cliente visualiza proprios pedidos"
   USING (auth.uid() = user_id);
 
 -- Administradores autenticados (admins_lunatika) têm acesso total
+DROP POLICY IF EXISTS "Admins tem acesso total aos pedidos" ON public.pedidos_lunatika;
 CREATE POLICY "Admins tem acesso total aos pedidos"
   ON public.pedidos_lunatika
   FOR ALL
@@ -116,6 +118,7 @@ CREATE POLICY "Admins tem acesso total aos pedidos"
   );
 
 -- Backend (service_role) tem acesso total
+DROP POLICY IF EXISTS "Service role tem acesso total aos pedidos" ON public.pedidos_lunatika;
 CREATE POLICY "Service role tem acesso total aos pedidos"
   ON public.pedidos_lunatika
   FOR ALL
