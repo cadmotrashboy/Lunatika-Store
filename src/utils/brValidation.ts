@@ -14,6 +14,22 @@ export function maskCPF(value: string): string {
     .replace(/(\d{3})(\d{1,2})$/, '$1-$2');
 }
 
+/** Máscara de CNPJ: 00.000.000/0000-00 */
+export function maskCNPJ(value: string): string {
+  const digits = onlyDigits(value).slice(0, 14);
+  return digits
+    .replace(/(\d{2})(\d)/, '$1.$2')
+    .replace(/(\d{3})(\d)/, '$1.$2')
+    .replace(/(\d{3})(\d)/, '$1/$2')
+    .replace(/(\d{4})(\d{1,2})$/, '$1-$2');
+}
+
+/** Formata CPF (11 dígitos) ou CNPJ (14 dígitos) automaticamente */
+export function formatCpfCnpj(value: string): string {
+  const digits = onlyDigits(value);
+  return digits.length > 11 ? maskCNPJ(digits) : maskCPF(digits);
+}
+
 /** Máscara de CEP: 00000-000 */
 export function maskCEP(value: string): string {
   const digits = onlyDigits(value).slice(0, 8);
@@ -57,6 +73,35 @@ export function isValidCPF(rawCpf: string): boolean {
   remainder = (sum * 10) % 11;
   if (remainder === 10 || remainder === 11) remainder = 0;
   return remainder === Number(cpf[10]);
+}
+
+/**
+ * Validação matemática oficial de CNPJ (Receita Federal — Módulo 11).
+ * Rejeita CNPJs com todos os dígitos iguais e verifica os 2 dígitos verificadores.
+ */
+export function isValidCNPJ(rawCnpj: string): boolean {
+  const cnpj = onlyDigits(rawCnpj);
+  if (cnpj.length !== 14) return false;
+  if (/^(\d)\1{13}$/.test(cnpj)) return false;
+
+  const weights1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const weights2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(cnpj[i]) * weights1[i];
+  }
+  let rem = sum % 11;
+  const digit1 = rem < 2 ? 0 : 11 - rem;
+  if (digit1 !== Number(cnpj[12])) return false;
+
+  sum = 0;
+  for (let i = 0; i < 13; i++) {
+    sum += Number(cnpj[i]) * weights2[i];
+  }
+  rem = sum % 11;
+  const digit2 = rem < 2 ? 0 : 11 - rem;
+  return digit2 === Number(cnpj[13]);
 }
 
 /** Schema Zod completo para o cadastro ("Assinar o Pacto") e dados de envio */

@@ -6,10 +6,21 @@ from typing import Any, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from supabase import Client, create_client
+
+from email_service import (
+    build_campaign_email_html,
+    build_order_confirmation_email_html,
+    build_welcome_email_html,
+    delete_email_message,
+    enviar_email_smtp,
+    fetch_email_message,
+    fetch_inbox_emails,
+    send_campaign_emails,
+)
 
 # ---------------------------------------------------------------------------
 # Configuração de Logs (stdout para visualização via `docker logs`)
@@ -181,19 +192,48 @@ class CreditCardHolderInfo(BaseModel):
     addressComplement: Optional[str] = None
 
 
+class PedidoItemPayload(BaseModel):
+    produto_id: str
+    nome: str
+    variacao: Optional[str] = None
+    quantidade: int = Field(1, ge=1)
+    preco_unitario: float = Field(..., ge=0)
+    ncm: Optional[str] = "61091000"
+    cfop: Optional[str] = "5102"
+    peso_kg: Optional[float] = 0.3
+
+
 class ProcessarPagamentoRequest(BaseModel):
     billingType: str = Field(
         ...,
         pattern="^(PIX|CREDIT_CARD)$",
         description="Forma de pagamento obrigatória: PIX ou CREDIT_CARD",
     )
+    tipo_pessoa: str = Field("PF", pattern="^(PF|PJ)$")
     nome_completo: str = Field(..., min_length=2)
     cpf: str = Field(..., description="CPF ou CNPJ do cliente")
+    inscricao_estadual: Optional[str] = Field(None, description="IE para PJ ou ISENTO")
     email: str = Field(..., description="E-mail do cliente")
     telefone: str = Field(..., description="WhatsApp do cliente com DDD")
-    valor: float = Field(..., gt=0, description="Valor total do carrinho em BRL")
+    # Endereço de Entrega e Faturamento
+    cep: str = Field(..., description="CEP com 8 dígitos")
+    logradouro: str = Field(..., min_length=2)
+    numero: str = Field(..., min_length=1)
+    complemento: Optional[str] = None
+    bairro: str = Field(..., min_length=2)
+    cidade: str = Field(..., min_length=2)
+    uf: str = Field(..., min_length=2, max_length=2)
+    codigo_ibge: Optional[str] = None
+    # Valores e Frete
+    subtotal: Optional[float] = Field(None, ge=0)
+    valor_frete: float = Field(0.0, ge=0)
+    desconto: float = Field(0.0, ge=0)
+    valor: float = Field(..., gt=0, description="Valor total do pedido em BRL")
+    transportadora: Optional[str] = None
+    prazo_entrega_dias: Optional[int] = None
     descricao: str = Field("Pedido Lunátika Store", description="Resumo dos itens")
     user_id: Optional[str] = Field(None, description="UUID do usuário Supabase")
+    itens: list[PedidoItemPayload] = Field(default_factory=list)
     # Obrigatórios apenas quando billingType == "CREDIT_CARD"
     creditCard: Optional[CreditCardData] = None
     creditCardHolderInfo: Optional[CreditCardHolderInfo] = None
@@ -214,6 +254,35 @@ class AsaasWebhookPayload(BaseModel):
 def sanitize_digits(raw: str) -> str:
     """Remove caracteres não numéricos (usado para telefone e CEP)."""
     return re.sub(r"\D", "", raw or "")
+
+
+def is_valid_cpf(raw_cpf: str) -> bool:
+    cpf = sanitize_digits(raw_cpf)
+    if len(cpf) != 11 or cpf == cpf[0] * 11:
+        return False
+    for pos in (9, 10):
+        total = sum(int(cpf[i]) * (pos + 1 - i) for i in range(pos))
+        digit = (total * 10) % 11
+        if digit == 10:
+            digit = 0
+        if digit != int(cpf[pos]):
+            return False
+    return True
+
+
+def is_valid_cnpj(raw_cnpj: str) -> bool:
+    cnpj = sanitize_digits(raw_cnpj)
+    if len(cnpj) != 14 or cnpj == cnpj[0] * 14:
+        return False
+    weights_1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    weights_2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    for weights, pos in ((weights_1, 12), (weights_2, 13)):
+        total = sum(int(cnpj[i]) * weights[i] for i in range(pos))
+        rem = total % 11
+        digit = 0 if rem < 2 else 11 - rem
+        if digit != int(cnpj[pos]):
+            return False
+    return True
 
 
 def format_brl_value(value: float) -> str:
@@ -625,10 +694,32 @@ async def processar_pagamento(
 
     cpf_clean = sanitize_digits(payload.cpf)
     phone_clean = sanitize_digits(payload.telefone)
-    if len(cpf_clean) not in (11, 14):
+    cep_clean = sanitize_digits(payload.cep)
+    uf_clean = payload.uf.strip().upper()
+
+    if payload.tipo_pessoa == "PJ":
+        if not is_valid_cnpj(cpf_clean):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="CNPJ inválido. Verifique os 14 dígitos informados.",
+            )
+    else:
+        if not is_valid_cpf(cpf_clean):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="CPF inválido. Verifique os 11 dígitos informados.",
+            )
+
+    if len(cep_clean) != 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="As forças ocultas recusaram esta transação: CPF/CNPJ inválido.",
+            detail="CEP inválido. Informe os 8 dígitos do CEP de entrega.",
+        )
+
+    if len(phone_clean) not in (10, 11):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Telefone/WhatsApp inválido. Informe DDD + número.",
         )
 
     if payload.billingType == "CREDIT_CARD":
@@ -640,6 +731,55 @@ async def processar_pagamento(
                     "dados do cartão (creditCard e creditCardHolderInfo) são obrigatórios."
                 ),
             )
+
+    # 0. Cria o pedido em `pedidos_lunatika` com status `aguardando_pagamento`
+    supabase = get_supabase_client()
+    subtotal_calc = (
+        round(payload.subtotal, 2)
+        if payload.subtotal is not None
+        else round(max(0.0, payload.valor - payload.valor_frete + payload.desconto), 2)
+    )
+    pedido_insert: dict[str, Any] = {
+        "user_id": payload.user_id,
+        "tipo_pessoa": payload.tipo_pessoa,
+        "nome_completo": payload.nome_completo.strip(),
+        "cpf_cnpj": cpf_clean,
+        "inscricao_estadual": (payload.inscricao_estadual or "").strip() or None,
+        "email": payload.email.strip().lower(),
+        "telefone": phone_clean,
+        "cep": cep_clean,
+        "logradouro": payload.logradouro.strip(),
+        "numero": payload.numero.strip(),
+        "complemento": (payload.complemento or "").strip() or None,
+        "bairro": payload.bairro.strip(),
+        "cidade": payload.cidade.strip(),
+        "uf": uf_clean,
+        "codigo_ibge": (payload.codigo_ibge or "").strip() or None,
+        "status_pedido": "aguardando_pagamento",
+        "metodo_pagamento": payload.billingType,
+        "subtotal": subtotal_calc,
+        "valor_frete": round(payload.valor_frete, 2),
+        "desconto": round(payload.desconto, 2),
+        "valor_total": round(payload.valor, 2),
+        "transportadora": (payload.transportadora or "").strip() or None,
+        "prazo_entrega_dias": payload.prazo_entrega_dias,
+        "nfe_status": "pendente",
+        "itens": [item.model_dump() for item in payload.itens],
+    }
+
+    try:
+        pedido_resp = supabase.table("pedidos_lunatika").insert(pedido_insert).execute()
+        pedido_row = (pedido_resp.data or [None])[0]
+        if not pedido_row or not pedido_row.get("id"):
+            raise RuntimeError("Supabase não retornou o ID do pedido criado.")
+        pedido_id = str(pedido_row["id"])
+        numero_pedido = str(pedido_row.get("numero_pedido") or pedido_id[:8])
+    except Exception as exc:
+        logger.exception("Erro ao criar pedido em pedidos_lunatika: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao registrar pedido no banco de dados (verifique a tabela pedidos_lunatika).",
+        ) from exc
 
     asaas_headers = {
         "access_token": ASAAS_API_KEY,
@@ -665,24 +805,28 @@ async def processar_pagamento(
                     f"{ASAAS_BASE_URL}/customers",
                     headers=asaas_headers,
                     json={
-                        "name": payload.nome_completo,
+                        "name": payload.nome_completo.strip(),
                         "cpfCnpj": cpf_clean,
-                        "email": payload.email,
+                        "email": payload.email.strip().lower(),
                         "mobilePhone": phone_clean,
+                        "postalCode": cep_clean,
+                        "address": payload.logradouro.strip(),
+                        "addressNumber": payload.numero.strip(),
+                        "province": payload.bairro.strip(),
                     },
                 )
                 create_cust_resp.raise_for_status()
                 customer_id = create_cust_resp.json()["id"]
 
-            # 2. Monta payload da cobrança (externalReference = telefone do cliente para o Webhook)
+            # 2. Monta payload da cobrança (externalReference = UUID do pedido)
             due_date = (datetime.utcnow() + timedelta(days=1)).strftime("%Y-%m-%d")
             payment_body: dict[str, Any] = {
                 "customer": customer_id,
                 "billingType": payload.billingType,
                 "value": round(payload.valor, 2),
                 "dueDate": due_date,
-                "description": payload.descricao[:500],
-                "externalReference": phone_clean,
+                "description": f"[{numero_pedido}] {payload.descricao}"[:500],
+                "externalReference": pedido_id,
             }
 
             if payload.billingType == "CREDIT_CARD" and payload.creditCard and payload.creditCardHolderInfo:
@@ -723,6 +867,19 @@ async def processar_pagamento(
             payment_id = payment_data.get("id")
             payment_status = payment_data.get("status", "PENDING")
 
+            # Salva o asaas_payment_id no pedido criado
+            try:
+                supabase.table("pedidos_lunatika").update(
+                    {"asaas_payment_id": payment_id}
+                ).eq("id", pedido_id).execute()
+            except Exception as upd_exc:
+                logger.warning(
+                    "Não foi possível vincular asaas_payment_id=%s ao pedido=%s: %s",
+                    payment_id,
+                    pedido_id,
+                    str(upd_exc),
+                )
+
             # Regra 1: PIX -> busca QR Code e Copia e Cola
             if payload.billingType == "PIX":
                 qr_resp = await client.get(
@@ -733,12 +890,15 @@ async def processar_pagamento(
                 qr_data = qr_resp.json()
 
                 logger.info(
-                    "Cobrança PIX gerada | id=%s | valor=%.2f",
+                    "Cobrança PIX gerada | pedido=%s | id=%s | valor=%.2f",
+                    numero_pedido,
                     payment_id,
                     payload.valor,
                 )
                 return {
                     "id": payment_id,
+                    "pedido_id": pedido_id,
+                    "numero_pedido": numero_pedido,
                     "billingType": "PIX",
                     "status": payment_status,
                     "encodedImage": qr_data.get("encodedImage"),
@@ -748,13 +908,16 @@ async def processar_pagamento(
 
             # Regra 2: CREDIT_CARD -> retorna status imediato da captura e id
             logger.info(
-                "Cobrança Cartão processada | id=%s | status=%s | valor=%.2f",
+                "Cobrança Cartão processada | pedido=%s | id=%s | status=%s | valor=%.2f",
+                numero_pedido,
                 payment_id,
                 payment_status,
                 payload.valor,
             )
             return {
                 "id": payment_id,
+                "pedido_id": pedido_id,
+                "numero_pedido": numero_pedido,
                 "billingType": "CREDIT_CARD",
                 "status": payment_status,
                 "invoiceUrl": payment_data.get("invoiceUrl"),
@@ -781,16 +944,26 @@ async def processar_pagamento(
 
 
 @app.post("/emails/boas-vindas", status_code=status.HTTP_200_OK, tags=["E-mails"])
-async def enviar_boas_vindas(payload: WelcomeEmailRequest) -> dict[str, str]:
+async def enviar_boas_vindas(payload: WelcomeEmailRequest) -> dict[str, Any]:
     """Dispara o e-mail temático de boas-vindas ao criar conta na Lunátika Store."""
     try:
+        supabase = get_supabase_client()
         html = build_welcome_email_html(payload.nome_completo)
-        await enviar_email_resend(
+        resultado = await enviar_email_smtp(
             to_email=payload.email,
             subject="Bem-vindo à Lunátika — Seu pacto foi selado 🦇",
             html_body=html,
+            tipo="transacional",
+            supabase=supabase,
         )
+        if resultado["status"] != "enviado":
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=resultado.get("erro", "Falha ao enviar e-mail via SMTP."),
+            )
         return {"status": "sent", "email": payload.email}
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Falha ao enviar e-mail de boas-vindas: %s", str(exc))
         raise HTTPException(
@@ -849,19 +1022,74 @@ async def asaas_webhook(
 
     payment = payload.payment
     transaction_id = payment.id
+    external_ref = (payment.externalReference or "").strip()
     customer_name = (payment.customerName or "Cliente Lunátika").strip()
-    phone_number = sanitize_digits(payment.externalReference or "")
     paid_value = float(payment.value)
     payment_status = payment.status or "RECEIVED"
 
+    # 0. Localiza pedido em `pedidos_lunatika` (por externalReference UUID ou asaas_payment_id) e marca como 'pago'
+    supabase = get_supabase_client()
+    pedido_row: Optional[dict[str, Any]] = None
+    try:
+        if external_ref and len(external_ref) == 36 and "-" in external_ref:
+            ped_resp = (
+                supabase.table("pedidos_lunatika")
+                .select("*")
+                .eq("id", external_ref)
+                .limit(1)
+                .execute()
+            )
+            if ped_resp.data:
+                pedido_row = ped_resp.data[0]
+        if not pedido_row:
+            ped_resp = (
+                supabase.table("pedidos_lunatika")
+                .select("*")
+                .eq("asaas_payment_id", transaction_id)
+                .limit(1)
+                .execute()
+            )
+            if ped_resp.data:
+                pedido_row = ped_resp.data[0]
+
+        if pedido_row:
+            supabase.table("pedidos_lunatika").update(
+                {"status_pedido": "pago", "asaas_payment_id": transaction_id}
+            ).eq("id", pedido_row["id"]).execute()
+            logger.info(
+                "Pedido atualizado para 'pago' em pedidos_lunatika | pedido_id=%s | numero=%s",
+                pedido_row["id"],
+                pedido_row.get("numero_pedido"),
+            )
+    except Exception as exc:
+        logger.warning(
+            "Aviso ao consultar/atualizar pedidos_lunatika no webhook | transaction_id=%s | erro=%s",
+            transaction_id,
+            str(exc),
+        )
+
+    if pedido_row:
+        if not payment.customerName and pedido_row.get("nome_completo"):
+            customer_name = str(pedido_row["nome_completo"]).strip()
+        if not payment.customerEmail and pedido_row.get("email"):
+            payment.customerEmail = str(pedido_row["email"]).strip()
+        if not payment.user_id and pedido_row.get("user_id"):
+            payment.user_id = str(pedido_row["user_id"])
+
+    phone_number = (
+        sanitize_digits(str(pedido_row.get("telefone") or ""))
+        if pedido_row
+        else sanitize_digits(external_ref)
+    )
+
     if not phone_number:
         logger.error(
-            "Telefone (externalReference) ausente ou inválido | transaction_id=%s",
+            "Telefone ausente (nem em pedidos_lunatika nem em externalReference) | transaction_id=%s",
             transaction_id,
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Campo 'externalReference' (telefone) é obrigatório.",
+            detail="Telefone do cliente ausente no pedido e no externalReference.",
         )
 
     # 1. Emissão automática da etiqueta SuperFrete (resiliente: não bloqueia venda nem WhatsApp)
@@ -907,6 +1135,17 @@ async def asaas_webhook(
             "Endereço de entrega não informado no payload Asaas | transaction_id=%s | Etiqueta será emitida manualmente.",
             transaction_id,
         )
+
+    if pedido_row and rastreio:
+        try:
+            supabase.table("pedidos_lunatika").update(
+                {
+                    "codigo_rastreio": rastreio,
+                    "link_rastreio": f"https://app.superfrete.com/#/tracking/{rastreio}",
+                }
+            ).eq("id", pedido_row["id"]).execute()
+        except Exception as exc:
+            logger.warning("Aviso ao atualizar rastreio em pedidos_lunatika: %s", str(exc))
 
     # 2. Persistência no Supabase (tabela: vendas_lunatika, vinculando user_id se logado)
     venda_record: dict[str, Any] = {
@@ -1023,10 +1262,12 @@ async def asaas_webhook(
                 formatted_value=formatted_value,
                 rastreio=rastreio,
             )
-            await enviar_email_resend(
+            await enviar_email_smtp(
                 to_email=payment.customerEmail,
                 subject=f"Pedido #{transaction_id} confirmado — Lunátika Store 🦇",
                 html_body=order_html,
+                tipo="transacional",
+                supabase=supabase,
             )
         except Exception as exc:
             logger.exception(
@@ -1045,3 +1286,515 @@ async def asaas_webhook(
         "rastreio": rastreio,
         "superfrete_warning": superfrete_erro,
     }
+
+
+# ---------------------------------------------------------------------------
+# Painel Administrativo de E-mails (/admin/emails/*)
+# ---------------------------------------------------------------------------
+class CampaignEmailRequest(BaseModel):
+    assunto: str = Field(..., min_length=1, max_length=200)
+    conteudo: str = Field(..., min_length=1)
+    modo: str = Field(default="teste", pattern="^(teste|todos)$")
+    email_teste: Optional[str] = None
+
+
+ADMIN_EMAILS = {
+    email_addr.strip().lower()
+    for email_addr in os.getenv(
+        "ADMIN_EMAILS", "marketing@lunatika.com,marketing@lunatika.com.br"
+    ).split(",")
+    if email_addr.strip()
+}
+
+
+def _is_email_authorized_admin(supabase: Client, email_addr: str) -> bool:
+    normalized = email_addr.strip().lower()
+    if not normalized:
+        return False
+    if normalized in ADMIN_EMAILS:
+        return True
+    try:
+        resp = (
+            supabase.table("admins_lunatika")
+            .select("email")
+            .ilike("email", normalized)
+            .limit(1)
+            .execute()
+        )
+        return bool(resp.data)
+    except Exception as exc:
+        logger.warning("Tabela admins_lunatika indisponível na verificação: %s", str(exc))
+        return False
+
+
+async def verify_admin_user(authorization: Optional[str] = Header(default=None)) -> str:
+    """Valida o token JWT do usuário administrador autenticado no Supabase."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token de autorização ausente ou inválido.",
+        )
+
+    token = authorization.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token de autorização vazio.",
+        )
+
+    try:
+        supabase = get_supabase_client()
+        user_resp = supabase.auth.get_user(token)
+        if not user_resp or not user_resp.user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sessão inválida ou expirada.",
+            )
+        user_email = (user_resp.user.email or "").strip().lower()
+        if not _is_email_authorized_admin(supabase, user_email):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acesso restrito ao e-mail administrador.",
+            )
+        return user_email or user_resp.user.id
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Falha na validação JWT do admin: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Não foi possível validar o token de administrador.",
+        ) from exc
+
+
+@app.post("/admin/emails/disparar", status_code=status.HTTP_200_OK, tags=["Admin E-mails"])
+async def disparar_campanha_emails(
+    payload: CampaignEmailRequest,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Dispara campanha de e-mail para um destinatário de teste ou para toda a base `perfis_lunatika`."""
+    supabase = get_supabase_client()
+
+    if payload.modo == "teste":
+        if not payload.email_teste or "@" not in payload.email_teste:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Informe um e-mail de teste válido.",
+            )
+        destinatarios = [payload.email_teste.strip()]
+    else:
+        resp = supabase.table("perfis_lunatika").select("email").execute()
+        rows = resp.data or []
+        destinatarios = sorted(
+            {
+                row["email"].strip()
+                for row in rows
+                if isinstance(row.get("email"), str) and "@" in row["email"]
+            }
+        )
+        if not destinatarios:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Nenhum e-mail válido encontrado na tabela perfis_lunatika.",
+            )
+
+    resumo = await send_campaign_emails(
+        destinatarios=destinatarios,
+        assunto=payload.assunto,
+        conteudo_html=payload.conteudo,
+        supabase=supabase,
+        delay_seconds=0.5,
+    )
+    return resumo
+
+
+@app.get("/admin/emails/historico", status_code=status.HTTP_200_OK, tags=["Admin E-mails"])
+async def listar_historico_emails(
+    limit: int = 100,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Retorna o histórico de e-mails disparados registrado em `logs_emails_lunatika`."""
+    supabase = get_supabase_client()
+    safe_limit = max(1, min(limit, 500))
+    resp = (
+        supabase.table("logs_emails_lunatika")
+        .select("id, destinatario, assunto, tipo, status, erro_detalhe, enviado_em")
+        .order("enviado_em", desc=True)
+        .limit(safe_limit)
+        .execute()
+    )
+    return {"items": resp.data or []}
+
+
+# ---------------------------------------------------------------------------
+# Webmail Administrativo (/mail/*)
+# ---------------------------------------------------------------------------
+class WebmailSendRequest(BaseModel):
+    destinatario: str = Field(..., min_length=3)
+    assunto: str = Field(..., min_length=1, max_length=250)
+    corpo: str = Field(..., min_length=1)
+    usar_template_lunatika: bool = True
+    in_reply_to: Optional[str] = None
+
+
+@app.get("/mail/inbox", status_code=status.HTTP_200_OK, tags=["Webmail"])
+async def webmail_inbox(
+    limit: int = 30,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Lista os últimos e-mails recebidos na caixa INBOX via IMAP."""
+    try:
+        items = await fetch_inbox_emails(limit=limit)
+        return {"items": items}
+    except Exception as exc:
+        logger.exception("Erro ao ler INBOX via IMAP: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Falha ao conectar no IMAP: {exc}",
+        ) from exc
+
+
+@app.get("/mail/message/{uid}", status_code=status.HTTP_200_OK, tags=["Webmail"])
+async def webmail_get_message(
+    uid: str,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Busca o conteúdo completo de um e-mail pelo UID e marca como lido."""
+    try:
+        return await fetch_email_message(uid)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Erro ao buscar mensagem UID %s via IMAP: %s", uid, str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Falha ao ler mensagem: {exc}",
+        ) from exc
+
+
+@app.get("/mail/sent", status_code=status.HTTP_200_OK, tags=["Webmail"])
+async def webmail_sent(
+    limit: int = 50,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Retorna os e-mails enviados registrados na tabela logs_emails_lunatika."""
+    supabase = get_supabase_client()
+    safe_limit = max(1, min(limit, 200))
+    resp = (
+        supabase.table("logs_emails_lunatika")
+        .select("id, destinatario, assunto, tipo, status, erro_detalhe, enviado_em")
+        .order("enviado_em", desc=True)
+        .limit(safe_limit)
+        .execute()
+    )
+    return {"items": resp.data or []}
+
+
+@app.post("/mail/send", status_code=status.HTTP_200_OK, tags=["Webmail"])
+async def webmail_send(
+    payload: WebmailSendRequest,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Envia um novo e-mail ou resposta via SMTP e registra em logs_emails_lunatika."""
+    supabase = get_supabase_client()
+    html_body = (
+        build_campaign_email_html(assunto=payload.assunto, conteudo_html=payload.corpo)
+        if payload.usar_template_lunatika
+        else payload.corpo
+    )
+    resultado = await enviar_email_smtp(
+        to_email=payload.destinatario.strip(),
+        subject=payload.assunto.strip(),
+        html_body=html_body,
+        tipo="transacional",
+        supabase=supabase,
+        in_reply_to=payload.in_reply_to,
+    )
+    if resultado["status"] != "enviado":
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=resultado.get("erro", "Falha ao enviar e-mail via SMTP."),
+        )
+    return resultado
+
+
+@app.delete("/mail/message/{uid}", status_code=status.HTTP_200_OK, tags=["Webmail"])
+async def webmail_delete_message(
+    uid: str,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, str]:
+    """Move o e-mail para a lixeira (Trash) no IMAP."""
+    try:
+        await delete_email_message(uid)
+        return {"status": "deleted", "uid": uid}
+    except Exception as exc:
+        logger.exception("Erro ao excluir mensagem UID %s via IMAP: %s", uid, str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Falha ao excluir mensagem: {exc}",
+        ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Gerenciamento de E-mails Administradores (/admin/admins)
+# ---------------------------------------------------------------------------
+class AdminUserCreateRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=200)
+    nome: Optional[str] = Field(default=None, max_length=120)
+    senha: Optional[str] = Field(default=None, min_length=6, max_length=128)
+
+
+@app.get("/admin/admins", status_code=status.HTTP_200_OK, tags=["Admin E-mails"])
+async def listar_admins(
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Lista todos os e-mails administradores autorizados."""
+    supabase = get_supabase_client()
+    items_by_email: dict[str, dict[str, Any]] = {}
+
+    for fixed_email in sorted(ADMIN_EMAILS):
+        items_by_email[fixed_email] = {
+            "email": fixed_email,
+            "nome": "Administrador Padrão",
+            "criado_por": "env",
+            "criado_em": None,
+            "fixo": True,
+        }
+
+    try:
+        resp = (
+            supabase.table("admins_lunatika")
+            .select("id, email, nome, criado_por, criado_em")
+            .order("criado_em", desc=False)
+            .execute()
+        )
+        for row in resp.data or []:
+            em = (row.get("email") or "").strip().lower()
+            if not em:
+                continue
+            items_by_email[em] = {
+                "id": row.get("id"),
+                "email": em,
+                "nome": row.get("nome") or "Administrador",
+                "criado_por": row.get("criado_por"),
+                "criado_em": row.get("criado_em"),
+                "fixo": em in ADMIN_EMAILS,
+            }
+    except Exception as exc:
+        logger.warning("Não foi possível ler admins_lunatika: %s", str(exc))
+
+    return {"items": list(items_by_email.values())}
+
+
+@app.post("/admin/admins", status_code=status.HTTP_201_CREATED, tags=["Admin E-mails"])
+async def criar_admin(
+    payload: AdminUserCreateRequest,
+    admin_email: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Autoriza um novo e-mail como administrador e, opcionalmente, cria a conta no Supabase Auth."""
+    novo_email = payload.email.strip().lower()
+    if "@" not in novo_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe um e-mail válido.",
+        )
+
+    supabase = get_supabase_client()
+    try:
+        supabase.table("admins_lunatika").upsert(
+            {
+                "email": novo_email,
+                "nome": (payload.nome or "").strip() or None,
+                "criado_por": admin_email,
+            },
+            on_conflict="email",
+        ).execute()
+    except Exception as exc:
+        logger.exception("Erro ao salvar admin em admins_lunatika: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao salvar administrador na tabela admins_lunatika. Verifique se a migration foi executada.",
+        ) from exc
+
+    auth_status = "permissao_concedida"
+    if payload.senha:
+        try:
+            supabase.auth.admin.create_user(
+                {
+                    "email": novo_email,
+                    "password": payload.senha,
+                    "email_confirm": True,
+                }
+            )
+            auth_status = "usuario_criado_no_auth"
+        except Exception as exc:
+            logger.warning(
+                "Admin salvo, mas create_user no Auth retornou aviso para %s: %s",
+                novo_email,
+                str(exc),
+            )
+            auth_status = f"admin_salvo_auth_aviso: {exc}"
+
+    return {
+        "status": "ok",
+        "email": novo_email,
+        "auth_status": auth_status,
+    }
+
+
+@app.delete("/admin/admins/{email}", status_code=status.HTTP_200_OK, tags=["Admin E-mails"])
+async def remover_admin(
+    email: str,
+    admin_email: str = Depends(verify_admin_user),
+) -> dict[str, str]:
+    """Remove um e-mail da tabela de administradores autorizados."""
+    alvo = email.strip().lower()
+    if alvo == admin_email.strip().lower():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Você não pode remover o seu próprio e-mail administrador.",
+        )
+    if alvo in ADMIN_EMAILS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="E-mail administrador padrão não pode ser removido por aqui.",
+        )
+
+    supabase = get_supabase_client()
+    try:
+        supabase.table("admins_lunatika").delete().ilike("email", alvo).execute()
+    except Exception as exc:
+        logger.exception("Erro ao remover admin %s: %s", alvo, str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao remover administrador.",
+        ) from exc
+
+    return {"status": "removed", "email": alvo}
+
+
+# ---------------------------------------------------------------------------
+# Gestão de Pedidos Administrativos (/admin/pedidos)
+# ---------------------------------------------------------------------------
+class AdminPedidoUpdateRequest(BaseModel):
+    status_pedido: Optional[str] = Field(
+        default=None,
+        pattern="^(aguardando_pagamento|pago|em_producao|enviado|entregue|cancelado)$",
+    )
+    codigo_rastreio: Optional[str] = None
+    link_rastreio: Optional[str] = None
+    nfe_status: Optional[str] = Field(
+        default=None,
+        pattern="^(pendente|emitida|cancelada)$",
+    )
+    nfe_numero: Optional[str] = None
+    nfe_chave_acesso: Optional[str] = None
+    nfe_pdf_url: Optional[str] = None
+    nfe_xml_url: Optional[str] = None
+
+
+@app.get("/admin/pedidos", status_code=status.HTTP_200_OK, tags=["Admin Pedidos"])
+async def listar_pedidos_admin(
+    status_pedido: Optional[str] = None,
+    nfe_status: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = 100,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Lista pedidos de `pedidos_lunatika` com filtros opcionais por status, NF-e e busca."""
+    supabase = get_supabase_client()
+    safe_limit = max(1, min(limit, 300))
+
+    try:
+        query = (
+            supabase.table("pedidos_lunatika")
+            .select("*")
+            .order("criado_em", desc=True)
+            .limit(safe_limit)
+        )
+        if status_pedido and status_pedido != "all":
+            query = query.eq("status_pedido", status_pedido)
+        if nfe_status and nfe_status != "all":
+            query = query.eq("nfe_status", nfe_status)
+
+        resp = query.execute()
+        items = resp.data or []
+    except Exception as exc:
+        logger.exception("Erro ao listar pedidos em pedidos_lunatika: %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao consultar tabela pedidos_lunatika.",
+        ) from exc
+
+    if q and q.strip():
+        needle = q.strip().lower()
+        needle_digits = sanitize_digits(needle)
+        filtered = []
+        for item in items:
+            nome = str(item.get("nome_completo") or "").lower()
+            numero = str(item.get("numero_pedido") or "").lower()
+            cpf_cnpj = sanitize_digits(str(item.get("cpf_cnpj") or ""))
+            email = str(item.get("email") or "").lower()
+            if (
+                needle in nome
+                or needle in numero
+                or needle in email
+                or (needle_digits and needle_digits in cpf_cnpj)
+            ):
+                filtered.append(item)
+        items = filtered
+
+    return {"items": items}
+
+
+@app.patch("/admin/pedidos/{pedido_id}", status_code=status.HTTP_200_OK, tags=["Admin Pedidos"])
+async def atualizar_pedido_admin(
+    pedido_id: str,
+    payload: AdminPedidoUpdateRequest,
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    """Atualiza status, rastreio e dados de NF-e de um pedido específico."""
+    updates: dict[str, Any] = {}
+    for field_name in (
+        "status_pedido",
+        "codigo_rastreio",
+        "link_rastreio",
+        "nfe_status",
+        "nfe_numero",
+        "nfe_chave_acesso",
+        "nfe_pdf_url",
+        "nfe_xml_url",
+    ):
+        value = getattr(payload, field_name)
+        if value is not None:
+            updates[field_name] = value.strip() if isinstance(value, str) else value
+
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nenhum campo válido enviado para atualização.",
+        )
+
+    supabase = get_supabase_client()
+    try:
+        resp = (
+            supabase.table("pedidos_lunatika")
+            .update(updates)
+            .eq("id", pedido_id)
+            .execute()
+        )
+        updated = (resp.data or [None])[0]
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pedido não encontrado.",
+            )
+        return {"status": "updated", "pedido": updated}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Erro ao atualizar pedido %s: %s", pedido_id, str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao atualizar pedido no Supabase.",
+        ) from exc

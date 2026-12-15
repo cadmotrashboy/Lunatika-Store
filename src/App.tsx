@@ -10,6 +10,8 @@ import { CartDrawer, type CartItem } from './components/CartDrawer';
 import { SearchModal } from './components/SearchModal';
 import { AuthModal } from './components/AuthModal';
 import { ClientSanctuaryModal } from './components/ClientSanctuaryModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { AdminApp } from './pages/admin/AdminApp';
 import { useAuthStore } from './store/useAuthStore';
 import type { CategoryRelic, Product } from './data/products';
 
@@ -74,6 +76,24 @@ export function App() {
   };
 
   const totalCount = cart.reduce((acc, item) => acc + item.quantity, 0);
+
+  const currentPath =
+    typeof window !== 'undefined'
+      ? window.location.pathname.replace(/\/+$/, '') || '/'
+      : '/';
+
+  const isAdminPath =
+    currentPath === '/admin' ||
+    currentPath.startsWith('/admin/') ||
+    currentPath === '/mail';
+
+  if (isAdminPath) {
+    return (
+      <ErrorBoundary>
+        <AdminApp />
+      </ErrorBoundary>
+    );
+  }
 
   return (
     <div className="relative min-h-screen bg-black text-[#F5F5DC]">

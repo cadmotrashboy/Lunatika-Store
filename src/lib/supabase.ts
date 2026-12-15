@@ -13,5 +13,37 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
 export const BACKEND_URL = (
   (import.meta.env.VITE_BACKEND_URL as string | undefined) ||
-  'http://localhost:8000'
+  'http://184.174.34.144:8001'
 ).replace(/\/$/, '');
+
+export const ADMIN_EMAILS = (
+  (import.meta.env.VITE_ADMIN_EMAILS as string | undefined) ||
+  'marketing@lunatika.com,marketing@lunatika.com.br'
+)
+  .split(',')
+  .map((item) => item.trim().toLowerCase())
+  .filter(Boolean);
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}
+
+export async function checkIsAdminUser(email?: string | null): Promise<boolean> {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  if (isAdminEmail(normalized)) return true;
+  if (!supabase) return false;
+
+  try {
+    const { data, error } = await supabase
+      .from('admins_lunatika')
+      .select('email')
+      .ilike('email', normalized)
+      .maybeSingle();
+    if (error) return false;
+    return Boolean(data?.email);
+  } catch {
+    return false;
+  }
+}
