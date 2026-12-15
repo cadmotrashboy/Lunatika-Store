@@ -16,13 +16,15 @@ const rawBackendUrl = (
   'http://184.174.34.144:8001'
 ).replace(/\/$/, '');
 
-// Em produção HTTPS, usa o proxy /vps da Vercel para evitar bloqueio de Mixed Content (HTTPS -> HTTP)
+// Usa o proxy /vps (Vercel em produção e Vite proxy em localhost) para evitar Mixed Content e CORS
 export const BACKEND_URL =
-  typeof window !== 'undefined' &&
-  window.location.protocol === 'https:' &&
-  rawBackendUrl.startsWith('http://')
+  typeof window !== 'undefined' && rawBackendUrl.startsWith('http://184.174.34.144')
     ? '/vps'
-    : rawBackendUrl;
+    : typeof window !== 'undefined' &&
+        window.location.protocol === 'https:' &&
+        rawBackendUrl.startsWith('http://')
+      ? '/vps'
+      : rawBackendUrl;
 
 export const ADMIN_EMAILS = (
   (import.meta.env.VITE_ADMIN_EMAILS as string | undefined) ||
