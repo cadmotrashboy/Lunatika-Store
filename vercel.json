@@ -1,6 +1,14 @@
 {
   "rewrites": [
     {
+      "source": "/vps/(.*)",
+      "destination": "http://184.174.34.144:8001/"
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

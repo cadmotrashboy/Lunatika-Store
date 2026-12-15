@@ -11,10 +11,18 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl!, supabaseAnonKey!)
   : null;
 
-export const BACKEND_URL = (
+const rawBackendUrl = (
   (import.meta.env.VITE_BACKEND_URL as string | undefined) ||
   'http://184.174.34.144:8001'
 ).replace(/\/$/, '');
+
+// Em produção HTTPS, usa o proxy /vps da Vercel para evitar bloqueio de Mixed Content (HTTPS -> HTTP)
+export const BACKEND_URL =
+  typeof window !== 'undefined' &&
+  window.location.protocol === 'https:' &&
+  rawBackendUrl.startsWith('http://')
+    ? '/vps'
+    : rawBackendUrl;
 
 export const ADMIN_EMAILS = (
   (import.meta.env.VITE_ADMIN_EMAILS as string | undefined) ||
