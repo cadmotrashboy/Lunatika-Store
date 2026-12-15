@@ -1,8 +1,8 @@
 {
   "rewrites": [
     {
-      "source": "/vps/(.*)",
-      "destination": "http://184.174.34.144:8001/"
+      "source": "/vps/:path*",
+      "destination": "http://184.174.34.144:8001/:path*"
     },
     {
       "source": "/api/(.*)",
