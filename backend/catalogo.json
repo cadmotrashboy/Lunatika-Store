@@ -1,0 +1,11 @@
+{
+  "_aviso": "FONTE ÚNICA de preço, peso e dimensões. Lido pelo frontend (src/data/products.ts) e pelo backend (main.py). Peso em kg e medidas em cm DA EMBALAGEM JÁ PRONTA PARA ENVIO. Valide as medidas reais com uma balança/fita antes de produção.",
+  "produtos": {
+    "tee-corvo-arcano":         { "nome": "Camiseta Corvo Arcano",    "preco": 169.9, "peso_kg": 0.30, "altura_cm": 4,  "largura_cm": 20, "comprimento_cm": 25, "ncm": "61091000" },
+    "caneca-sigilo-lunar":      { "nome": "Caneca Sigilo Lunar",      "preco": 119.9, "peso_kg": 0.60, "altura_cm": 12, "largura_cm": 12, "comprimento_cm": 16, "ncm": "69120000" },
+    "escultura-draco-obelisk":  { "nome": "Draco do Obelisco Lunar",  "preco": 389.9, "peso_kg": 0.80, "altura_cm": 14, "largura_cm": 14, "comprimento_cm": 28, "ncm": "39264000" },
+    "tee-eclipse-eterno":       { "nome": "Camiseta Eclipse Eterno",  "preco": 179.9, "peso_kg": 0.30, "altura_cm": 4,  "largura_cm": 20, "comprimento_cm": 25, "ncm": "61091000" },
+    "caneca-calice-noite":      { "nome": "Caneca Cálice da Noite",   "preco": 129.9, "peso_kg": 0.60, "altura_cm": 12, "largura_cm": 12, "comprimento_cm": 16, "ncm": "69120000" },
+    "escultura-gargula-abismo": { "nome": "Busto Gárgula do Abismo",  "preco": 329.9, "peso_kg": 0.70, "altura_cm": 14, "largura_cm": 14, "comprimento_cm": 24, "ncm": "39264000" }
+  }
+}

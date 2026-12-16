@@ -113,9 +113,19 @@ class FreteProduto(BaseModel):
     length: float = Field(..., gt=0, description="Comprimento em cm")
 
 
+class FreteItem(BaseModel):
+    produto_id: str
+    quantity: int = Field(1, ge=1)
+
+
 class CalcularFreteRequest(BaseModel):
     cep_destino: str = Field(..., description="CEP de destino (somente dígitos ou com hífen)")
-    produtos: list[FreteProduto] = Field(..., min_length=1)
+    itens: Optional[list[FreteItem]] = Field(
+        None, description="Itens do carrinho; peso/dimensões vêm do catálogo do servidor (recomendado)"
+    )
+    produtos: Optional[list[FreteProduto]] = Field(
+        None, description="Alternativa avançada: produtos com peso/dimensões explícitos"
+    )
     services: str = Field(
         "1,2,17,31",
         description="IDs dos serviços SuperFrete separados por vírgula (1=PAC, 2=SEDEX, 17=Mini Envios, 31=Loggi)",
@@ -201,6 +211,51 @@ class PedidoItemPayload(BaseModel):
     ncm: Optional[str] = "61091000"
     cfop: Optional[str] = "5102"
     peso_kg: Optional[float] = 0.3
+
+
+# Catálogo autoritativo (preço, peso e dimensões): backend/catalogo.json.
+# É a MESMA fonte lida pelo frontend (src/data/products.ts) — não há duplicação para dessincronizar.
+# O backend NUNCA confia em preços/dimensões enviados pelo navegador.
+def carregar_catalogo() -> dict[str, dict[str, Any]]:
+    import json
+    from pathlib import Path
+
+    caminho = Path(__file__).resolve().parent / "catalogo.json"
+    produtos = json.loads(caminho.read_text(encoding="utf-8"))["produtos"]
+    if not produtos:
+        raise RuntimeError("catalogo.json sem produtos.")
+    for pid, dados in produtos.items():
+        for campo in ("preco", "peso_kg", "altura_cm", "largura_cm", "comprimento_cm"):
+            if not isinstance(dados.get(campo), (int, float)) or dados[campo] <= 0:
+                raise RuntimeError(f"catalogo.json inválido: '{pid}.{campo}' deve ser > 0.")
+        if not dados.get("nome"):
+            raise RuntimeError(f"catalogo.json inválido: '{pid}' sem nome.")
+    return produtos
+
+
+CATALOGO: dict[str, dict[str, Any]] = carregar_catalogo()
+
+
+def produtos_frete_do_catalogo(itens: list[tuple[str, int]]) -> list[dict[str, Any]]:
+    """Converte [(produto_id, quantidade)] no formato de produtos do SuperFrete (kg/cm)."""
+    resultado: list[dict[str, Any]] = []
+    for pid, qtd in itens:
+        d = CATALOGO.get(pid)
+        if not d:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"As forças ocultas recusaram esta transação: relíquia desconhecida ({pid}).",
+            )
+        resultado.append(
+            {
+                "quantity": qtd,
+                "weight": d["peso_kg"],
+                "height": d["altura_cm"],
+                "width": d["largura_cm"],
+                "length": d["comprimento_cm"],
+            }
+        )
+    return resultado
 
 
 class ProcessarPagamentoRequest(BaseModel):
@@ -582,11 +637,58 @@ async def health_check() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # Endpoint 1: Cálculo de Frete (SuperFrete /api/v0/calculator)
 # ---------------------------------------------------------------------------
+async def cotar_frete_superfrete(
+    cep_destino: str,
+    produtos: list[dict[str, Any]],
+    services: str = "1,2,17,31",
+    insurance_value: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Cota o frete na SuperFrete (calculator). Todos os produtos precisam de peso e dimensões."""
+    calculator_body = {
+        "from": {"postal_code": STORE_ORIGIN_CEP},
+        "to": {"postal_code": cep_destino},
+        "services": services,
+        "options": {
+            "own_hand": False,
+            "receipt": False,
+            "insurance_value": insurance_value,
+            "use_insurance_value": insurance_value > 0,
+        },
+        "products": produtos,
+    }
+    headers = get_superfrete_headers()
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"{SUPERFRETE_BASE_URL}/api/v0/calculator",
+            json=calculator_body,
+            headers=headers,
+        )
+        resp.raise_for_status()
+        raw_quotes = resp.json()
+
+    opcoes = []
+    for quote in raw_quotes if isinstance(raw_quotes, list) else []:
+        if quote.get("has_error"):
+            continue
+        opcoes.append(
+            {
+                "id": quote.get("id"),
+                "nome": quote.get("name"),
+                "transportadora": quote.get("company", {}).get("name"),
+                "preco": quote.get("price"),
+                "prazo_dias": quote.get("delivery_time"),
+                "pacote_ideal": (quote.get("packages") or [None])[0],
+            }
+        )
+    return opcoes
+
+
 @app.post("/frete/calcular", status_code=status.HTTP_200_OK, tags=["Frete"])
+@app.post("/calcular-frete", status_code=status.HTTP_200_OK, include_in_schema=False)
 async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
     """
-    Calcula opções de frete (PAC, SEDEX, Mini Envios, Loggi) via SuperFrete
-    a partir do CEP de destino e lista de produtos com dimensões/peso.
+    Calcula opções de frete (PAC, SEDEX, Mini Envios, Loggi) via SuperFrete.
+    Envie `itens` (produto_id + quantity): peso e dimensões vêm do catálogo do servidor.
     """
     cep_destino = sanitize_digits(payload.cep_destino)
     if len(cep_destino) != 8:
@@ -595,29 +697,20 @@ async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
             detail="CEP de destino inválido. Informe 8 dígitos.",
         )
 
-    calculator_body = {
-        "from": {"postal_code": STORE_ORIGIN_CEP},
-        "to": {"postal_code": cep_destino},
-        "services": payload.services,
-        "options": {
-            "own_hand": False,
-            "receipt": False,
-            "insurance_value": payload.insurance_value,
-            "use_insurance_value": payload.insurance_value > 0,
-        },
-        "products": [item.model_dump() for item in payload.produtos],
-    }
+    if payload.itens:
+        produtos = produtos_frete_do_catalogo([(i.produto_id, i.quantity) for i in payload.itens])
+    elif payload.produtos:
+        produtos = [item.model_dump() for item in payload.produtos]
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe `itens` (ou `produtos` com peso e dimensões) para cotar o frete.",
+        )
 
     try:
-        headers = get_superfrete_headers()
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{SUPERFRETE_BASE_URL}/api/v0/calculator",
-                json=calculator_body,
-                headers=headers,
-            )
-            resp.raise_for_status()
-            raw_quotes = resp.json()
+        opcoes = await cotar_frete_superfrete(
+            cep_destino, produtos, payload.services, payload.insurance_value
+        )
     except httpx.HTTPStatusError as exc:
         logger.error(
             "SuperFrete /calculator retornou erro HTTP | status=%s | body=%s",
@@ -634,21 +727,6 @@ async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Falha interna ao calcular frete.",
         ) from exc
-
-    opcoes = []
-    for quote in raw_quotes if isinstance(raw_quotes, list) else []:
-        if quote.get("has_error"):
-            continue
-        opcoes.append(
-            {
-                "id": quote.get("id"),
-                "nome": quote.get("name"),
-                "transportadora": quote.get("company", {}).get("name"),
-                "preco": quote.get("price"),
-                "prazo_dias": quote.get("delivery_time"),
-                "pacote_ideal": (quote.get("packages") or [None])[0],
-            }
-        )
 
     return {
         "cep_origem": STORE_ORIGIN_CEP,
@@ -732,13 +810,79 @@ async def processar_pagamento(
                 ),
             )
 
+    # Recalcula o total no servidor a partir do catálogo (ignora preços/desconto do cliente)
+    if not payload.itens:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="As forças ocultas recusaram esta transação: o pedido não contém relíquias.",
+        )
+    itens_validados: list[dict[str, Any]] = []
+    subtotal_calc = 0.0
+    for item in payload.itens:
+        catalogo = CATALOGO.get(item.produto_id)
+        if not catalogo:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "As forças ocultas recusaram esta transação: "
+                    f"relíquia desconhecida ({item.produto_id})."
+                ),
+            )
+        preco_real = float(catalogo["preco"])
+        dados_item = item.model_dump()
+        dados_item["nome"] = catalogo["nome"]
+        dados_item["preco_unitario"] = preco_real
+        dados_item["peso_kg"] = catalogo["peso_kg"]
+        dados_item["ncm"] = catalogo.get("ncm") or dados_item.get("ncm")
+        itens_validados.append(dados_item)
+        subtotal_calc += preco_real * item.quantidade
+    subtotal_calc = round(subtotal_calc, 2)
+    valor_frete_calc = round(payload.valor_frete, 2)
+    valor_total_calc = round(subtotal_calc + valor_frete_calc, 2)
+
+    # Frete: nunca abaixo da cotação real mais barata da SuperFrete (peso/dimensões do catálogo)
+    try:
+        cotacoes = await cotar_frete_superfrete(
+            cep_clean,
+            produtos_frete_do_catalogo([(i.produto_id, i.quantidade) for i in payload.itens]),
+        )
+        precos = [float(c["preco"]) for c in cotacoes if c.get("preco")]
+        if precos and valor_frete_calc + 0.01 < min(precos):
+            logger.warning(
+                "Frete abaixo da cotação real | enviado=%.2f | minimo=%.2f | cep=%s",
+                valor_frete_calc,
+                min(precos),
+                cep_clean,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "As forças ocultas recusaram esta transação: "
+                    "o frete informado não confere com a cotação. Recalcule o frete e tente novamente."
+                ),
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Cotação de conferência indisponível; frete não validado: %s", str(exc))
+
+    if abs(valor_total_calc - round(payload.valor, 2)) > 0.01:
+        logger.warning(
+            "Total divergente no checkout | enviado=%.2f | calculado=%.2f | cpf=%s",
+            payload.valor,
+            valor_total_calc,
+            cpf_clean,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "As forças ocultas recusaram esta transação: "
+                "o valor do pedido não confere com o catálogo. Recarregue a página e tente novamente."
+            ),
+        )
+
     # 0. Cria o pedido em `pedidos_lunatika` com status `aguardando_pagamento`
     supabase = get_supabase_client()
-    subtotal_calc = (
-        round(payload.subtotal, 2)
-        if payload.subtotal is not None
-        else round(max(0.0, payload.valor - payload.valor_frete + payload.desconto), 2)
-    )
     pedido_insert: dict[str, Any] = {
         "user_id": payload.user_id,
         "tipo_pessoa": payload.tipo_pessoa,
@@ -758,13 +902,13 @@ async def processar_pagamento(
         "status_pedido": "aguardando_pagamento",
         "metodo_pagamento": payload.billingType,
         "subtotal": subtotal_calc,
-        "valor_frete": round(payload.valor_frete, 2),
-        "desconto": round(payload.desconto, 2),
-        "valor_total": round(payload.valor, 2),
+        "valor_frete": valor_frete_calc,
+        "desconto": 0,
+        "valor_total": valor_total_calc,
         "transportadora": (payload.transportadora or "").strip() or None,
         "prazo_entrega_dias": payload.prazo_entrega_dias,
         "nfe_status": "pendente",
-        "itens": [item.model_dump() for item in payload.itens],
+        "itens": itens_validados,
     }
 
     try:
@@ -823,7 +967,7 @@ async def processar_pagamento(
             payment_body: dict[str, Any] = {
                 "customer": customer_id,
                 "billingType": payload.billingType,
-                "value": round(payload.valor, 2),
+                "value": valor_total_calc,
                 "dueDate": due_date,
                 "description": f"[{numero_pedido}] {payload.descricao}"[:500],
                 "externalReference": pedido_id,
@@ -1052,6 +1196,44 @@ async def asaas_webhook(
             if ped_resp.data:
                 pedido_row = ped_resp.data[0]
 
+        # Idempotência: Asaas pode enviar PAYMENT_CONFIRMED e PAYMENT_RECEIVED (e reenvios)
+        dup_resp = (
+            supabase.table("vendas_lunatika")
+            .select("transaction_id")
+            .eq("transaction_id", transaction_id)
+            .limit(1)
+            .execute()
+        )
+        if dup_resp.data:
+            logger.info(
+                "Webhook duplicado ignorado | event=%s | transaction_id=%s",
+                payload.event,
+                transaction_id,
+            )
+            return {
+                "status": "ignored",
+                "reason": "Venda já processada para esta transação.",
+                "transaction_id": transaction_id,
+            }
+
+        # Confere o valor efetivamente cobrado com o total do pedido
+        if pedido_row and abs(
+            float(pedido_row.get("valor_total") or 0) - paid_value
+        ) > 0.01:
+            logger.error(
+                "[INTERVENÇÃO MANUAL - VALOR DIVERGENTE] transaction_id=%s | pedido=%s | "
+                "esperado=%s | pago=%.2f",
+                transaction_id,
+                pedido_row.get("numero_pedido"),
+                pedido_row.get("valor_total"),
+                paid_value,
+            )
+            return {
+                "status": "rejected",
+                "reason": "Valor pago diverge do total do pedido; verificação manual necessária.",
+                "transaction_id": transaction_id,
+            }
+
         if pedido_row:
             supabase.table("pedidos_lunatika").update(
                 {"status_pedido": "pago", "asaas_payment_id": transaction_id}
@@ -1096,7 +1278,10 @@ async def asaas_webhook(
     rastreio: Optional[str] = None
     superfrete_erro: Optional[str] = None
 
-    if payment.shipping_address:
+    if pedido_row and pedido_row.get("codigo_rastreio"):
+        # Etiqueta já emitida em tentativa anterior: reaproveita e não gera outra
+        rastreio = str(pedido_row["codigo_rastreio"])
+    elif payment.shipping_address:
         try:
             rastreio, _ = await emitir_etiqueta_superfrete(
                 transaction_id=transaction_id,
@@ -1182,11 +1367,13 @@ async def asaas_webhook(
         ) from exc
 
     # 3. Disparo de Mensagem via Evolution API v2.x
+    # A venda já está persistida: falha no WhatsApp NÃO pode retornar 500 (o Asaas reenviaria o webhook).
+    whatsapp_erro: Optional[str] = None
     if not (EVOLUTION_API_URL and EVOLUTION_API_KEY and EVOLUTION_INSTANCE_NAME):
-        logger.error("Variáveis da Evolution API não configuradas corretamente.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Falha interna: configuração da Evolution API incompleta.",
+        whatsapp_erro = "configuração da Evolution API incompleta"
+        logger.error(
+            "[INTERVENÇÃO MANUAL - WHATSAPP] Variáveis da Evolution API não configuradas | transaction_id=%s",
+            transaction_id,
         )
 
     formatted_value = format_brl_value(paid_value)
@@ -1216,42 +1403,29 @@ async def asaas_webhook(
         "text": message_text,
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            evo_response = await client.post(
-                evolution_endpoint,
-                json=evolution_payload,
-                headers=evolution_headers,
-            )
-            evo_response.raise_for_status()
+    if not whatsapp_erro:
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                evo_response = await client.post(
+                    evolution_endpoint,
+                    json=evolution_payload,
+                    headers=evolution_headers,
+                )
+                evo_response.raise_for_status()
 
-        logger.info(
-            "Mensagem WhatsApp enviada via Evolution API | transaction_id=%s | number=%s | com_rastreio=%s",
-            transaction_id,
-            phone_number,
-            bool(rastreio),
-        )
-    except httpx.HTTPStatusError as exc:
-        logger.error(
-            "Evolution API retornou erro HTTP | status=%s | body=%s | transaction_id=%s",
-            exc.response.status_code,
-            exc.response.text,
-            transaction_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Falha interna ao enviar notificação via Evolution API.",
-        ) from exc
-    except Exception as exc:
-        logger.exception(
-            "Erro ao acionar Evolution API | transaction_id=%s | erro=%s",
-            transaction_id,
-            str(exc),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Falha interna ao notificar cliente via WhatsApp.",
-        ) from exc
+            logger.info(
+                "Mensagem WhatsApp enviada via Evolution API | transaction_id=%s | number=%s | com_rastreio=%s",
+                transaction_id,
+                phone_number,
+                bool(rastreio),
+            )
+        except Exception as exc:
+            whatsapp_erro = str(exc)
+            logger.exception(
+                "[INTERVENÇÃO MANUAL - WHATSAPP] Falha ao acionar Evolution API | transaction_id=%s | erro=%s",
+                transaction_id,
+                whatsapp_erro,
+            )
 
     # 4. E-mail transacional de confirmação de pedido (resiliente)
     if payment.customerEmail:
@@ -1285,6 +1459,7 @@ async def asaas_webhook(
         "value": paid_value,
         "rastreio": rastreio,
         "superfrete_warning": superfrete_erro,
+        "whatsapp_warning": whatsapp_erro,
     }
 
 

@@ -1,3 +1,8 @@
+import catalogo from '../../backend/catalogo.json';
+
+/** Preço sempre vem de backend/catalogo.json (fonte única, também usada pelo servidor). */
+const preco = (id: keyof typeof catalogo.produtos): number => catalogo.produtos[id].preco;
+
 export interface Product {
   id: string;
   name: string;
@@ -64,7 +69,7 @@ export const LAUNCH_PRODUCTS: Product[] = [
     subtitle: 'Algodão 280g • Estampa Prata Lunar',
     category: 'vestuario',
     categoryLabel: 'Vestuário Obscuro',
-    price: 169.9,
+    price: preco('tee-corvo-arcano'),
     originalPrice: 199.9,
     badge: 'NOVO RITUAL',
     image: '/images/prod-tee-flat.jpg',
@@ -78,7 +83,7 @@ export const LAUNCH_PRODUCTS: Product[] = [
     subtitle: 'Cerâmica Fosca 350ml • Relevo Gótico',
     category: 'canecas',
     categoryLabel: 'Artefatos de Bebida',
-    price: 119.9,
+    price: preco('caneca-sigilo-lunar'),
     badge: 'MAIS INVOCADA',
     image: '/images/prod-mug-clean.jpg',
     hoverImage: '/images/prod-mug-steam.jpg',
@@ -91,7 +96,7 @@ export const LAUNCH_PRODUCTS: Product[] = [
     subtitle: 'Resina Fotopolímera 8K • 24cm',
     category: 'esculturas',
     categoryLabel: 'Esculturas Profanas',
-    price: 389.9,
+    price: preco('escultura-draco-obelisk'),
     originalPrice: 449.9,
     badge: 'LIMITADA 50 UN.',
     image: '/images/print3d-front.jpg',
@@ -105,7 +110,7 @@ export const LAUNCH_PRODUCTS: Product[] = [
     subtitle: 'Modelagem Oversized • Tingimento Ônix',
     category: 'vestuario',
     categoryLabel: 'Vestuário Obscuro',
-    price: 179.9,
+    price: preco('tee-eclipse-eterno'),
     image: '/images/prod-tee-flat.jpg',
     hoverImage: '/images/cat-vestuario.jpg',
     hoverHint: 'Vista no corpo',
@@ -117,7 +122,7 @@ export const LAUNCH_PRODUCTS: Product[] = [
     subtitle: 'Cerâmica Artesanal • Acabamento Prata',
     category: 'canecas',
     categoryLabel: 'Artefatos de Bebida',
-    price: 129.9,
+    price: preco('caneca-calice-noite'),
     badge: 'EXCLUSIVA',
     image: '/images/prod-mug-clean.jpg',
     hoverImage: '/images/prod-mug-steam.jpg',
@@ -130,7 +135,7 @@ export const LAUNCH_PRODUCTS: Product[] = [
     subtitle: 'Resina 8K • Pintura Dry-Brush Prata',
     category: 'esculturas',
     categoryLabel: 'Esculturas Profanas',
-    price: 329.9,
+    price: preco('escultura-gargula-abismo'),
     image: '/images/cat-esculturas.jpg',
     hoverImage: '/images/print3d-side.jpg',
     hoverHint: 'Perfil Esculpido',

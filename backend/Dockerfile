@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt
 
 # Copia o código da aplicação
-COPY main.py .
+COPY *.py catalogo.json ./
 
 # Executa com usuário não-root por segurança na VPS
 RUN adduser --disabled-password --gecos "" appuser \

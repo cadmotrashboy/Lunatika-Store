@@ -154,18 +154,12 @@ export function CartDrawer({
 
         // Tenta cotar frete real via backend (fallback silencioso para opções padrão)
         try {
-          const freteResp = await fetch(`${BACKEND_URL}/calcular-frete`, {
+          const freteResp = await fetch(`${BACKEND_URL}/frete/calcular`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               cep_destino: digits,
-              produtos: items.map((i) => ({
-                quantity: i.quantity,
-                weight: 0.3,
-                height: 4,
-                width: 20,
-                length: 25,
-              })),
+              itens: items.map((i) => ({ produto_id: i.product.id, quantity: i.quantity })),
             }),
           });
           if (freteResp.ok && !cancelled) {
