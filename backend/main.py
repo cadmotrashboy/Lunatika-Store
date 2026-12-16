@@ -146,6 +146,7 @@ class ShippingAddress(BaseModel):
     complement: Optional[str] = ""
     email: Optional[str] = None
     document: Optional[str] = None
+    phone: Optional[str] = None
 
 
 class PackageVolume(BaseModel):
@@ -288,6 +289,8 @@ class ProcessarPagamentoRequest(BaseModel):
     prazo_entrega_dias: Optional[int] = None
     descricao: str = Field("Pedido Lunátika Store", description="Resumo dos itens")
     user_id: Optional[str] = Field(None, description="UUID do usuário Supabase")
+    servico_id: Optional[int] = Field(None, description="Serviço SuperFrete escolhido (1=PAC, 2=SEDEX...)")
+    pacote_ideal: Optional[dict[str, Any]] = Field(None, description="Pacote retornado pela cotação")
     itens: list[PedidoItemPayload] = Field(default_factory=list)
     # Obrigatórios apenas quando billingType == "CREDIT_CARD"
     creditCard: Optional[CreditCardData] = None
@@ -483,6 +486,77 @@ async def enviar_email_resend(to_email: str, subject: str, html_body: str) -> No
         logger.info("E-mail enviado via Resend | to=%s | subject=%s", to_email, subject)
 
 
+def normalizar_pacote(pacote: Any) -> Optional[dict[str, float]]:
+    """Normaliza o `package` da cotação SuperFrete para {weight, height, width, length} (kg/cm)."""
+    if not isinstance(pacote, dict):
+        return None
+    dims = pacote.get("dimensions") if isinstance(pacote.get("dimensions"), dict) else pacote
+    try:
+        resultado = {
+            "weight": float(pacote.get("weight") or dims.get("weight")),
+            "height": float(dims.get("height")),
+            "width": float(dims.get("width")),
+            "length": float(dims.get("length")),
+        }
+    except (TypeError, ValueError):
+        return None
+    return resultado if all(v > 0 for v in resultado.values()) else None
+
+
+def pacote_do_catalogo(itens: list[tuple[str, int]]) -> dict[str, float]:
+    """Fallback: caixa que comporta os itens (empilha na altura; maior largura/comprimento)."""
+    peso = altura = largura = comprimento = 0.0
+    for pid, qtd in itens:
+        d = CATALOGO.get(pid)
+        if not d:
+            continue
+        peso += d["peso_kg"] * qtd
+        altura += d["altura_cm"] * qtd
+        largura = max(largura, d["largura_cm"])
+        comprimento = max(comprimento, d["comprimento_cm"])
+    return {
+        "weight": round(peso, 3) or 0.5,
+        "height": altura or 12,
+        "width": largura or 16,
+        "length": comprimento or 24,
+    }
+
+
+def montar_etiqueta_do_pedido(
+    pedido: dict[str, Any],
+) -> tuple[ShippingAddress, PackageVolume, list[dict[str, Any]], int, str]:
+    """Monta os dados da etiqueta SuperFrete a partir da linha de `pedidos_lunatika`."""
+    nome = " ".join(str(pedido.get("nome_completo") or "").split())
+    if len(nome.split(" ")) < 2:
+        nome = f"{nome} Cliente".strip()
+    telefone = sanitize_digits(str(pedido.get("telefone") or ""))
+    endereco = ShippingAddress(
+        address=str(pedido["logradouro"])[:50],
+        number=str(pedido.get("numero") or "")[:10],
+        district=(str(pedido.get("bairro") or "").strip() or "NA")[:50],
+        city=str(pedido["cidade"])[:50],
+        state_abbr=str(pedido["uf"]).upper(),
+        postal_code=sanitize_digits(str(pedido["cep"])),
+        complement=str(pedido.get("complemento") or "")[:20],
+        email=pedido.get("email"),
+        document=sanitize_digits(str(pedido.get("cpf_cnpj") or "")),
+        phone=telefone if len(telefone) == 11 else None,
+    )
+    itens = pedido.get("itens") or []
+    pacote = normalizar_pacote(pedido.get("pacote_ideal")) or pacote_do_catalogo(
+        [(str(i.get("produto_id")), int(i.get("quantidade") or 1)) for i in itens]
+    )
+    produtos = [
+        {
+            "name": str(i.get("nome") or "Artefato Lunátika")[:50],
+            "quantity": int(i.get("quantidade") or 1),
+            "unitary_value": round(float(i.get("preco_unitario") or 0), 2),
+        }
+        for i in itens
+    ] or None
+    return endereco, PackageVolume(**pacote), produtos or [], int(pedido["servico_id"]), nome[:50]
+
+
 async def emitir_etiqueta_superfrete(
     transaction_id: str,
     customer_name: str,
@@ -491,6 +565,9 @@ async def emitir_etiqueta_superfrete(
     address: ShippingAddress,
     package: PackageVolume,
     items: Optional[list[dict[str, Any]]] = None,
+    existing_order_id: Optional[str] = None,
+    on_cart_created: Optional[Any] = None,
+    nfe_chave: Optional[str] = None,
 ) -> tuple[Optional[str], Optional[str]]:
     """
     Executa o fluxo oficial da SuperFrete:
@@ -531,6 +608,7 @@ async def emitir_etiqueta_superfrete(
             "postal_code": sanitize_digits(address.postal_code),
             **({"email": address.email} if address.email else {}),
             **({"document": sanitize_digits(address.document)} if address.document else {}),
+            **({"phone": sanitize_digits(address.phone)} if address.phone else {}),
         },
         "service": service_id,
         "products": products_payload,
@@ -544,28 +622,39 @@ async def emitir_etiqueta_superfrete(
             "insurance_value": None,
             "receipt": False,
             "own_hand": False,
+            # Sem NF-e emitida usa declaração de conteúdo; com chave de acesso envia a nota.
+            **(
+                {"invoice": {"number": nfe_chave, "key": nfe_chave}}
+                if nfe_chave
+                else {"non_commercial": True}
+            ),
         },
         "platform": "LunatikaStore",
     }
 
     async with httpx.AsyncClient(timeout=20.0) as client:
-        # Passo 1: Criar etiqueta no carrinho (/api/v0/cart)
-        cart_resp = await client.post(
-            f"{SUPERFRETE_BASE_URL}/api/v0/cart",
-            json=cart_payload,
-            headers=headers,
-        )
-        cart_resp.raise_for_status()
-        cart_data = cart_resp.json()
-        order_id = cart_data.get("id")
-
-        if not order_id:
-            raise RuntimeError(
-                f"SuperFrete /cart não retornou 'id' da etiqueta: {cart_data}"
+        # Passo 1: Criar etiqueta no carrinho (/api/v0/cart) — pulado se já existir (idempotência)
+        if existing_order_id:
+            order_id = existing_order_id
+        else:
+            cart_resp = await client.post(
+                f"{SUPERFRETE_BASE_URL}/api/v0/cart",
+                json=cart_payload,
+                headers=headers,
             )
+            cart_resp.raise_for_status()
+            cart_data = cart_resp.json()
+            order_id = cart_data.get("id")
+
+            if not order_id:
+                raise RuntimeError(
+                    f"SuperFrete /cart não retornou 'id' da etiqueta: {cart_data}"
+                )
+            if on_cart_created:
+                await on_cart_created(str(order_id))
 
         logger.info(
-            "SuperFrete etiqueta criada | transaction_id=%s | order_id=%s",
+            "SuperFrete etiqueta pronta | transaction_id=%s | order_id=%s",
             transaction_id,
             order_id,
         )
@@ -840,13 +929,22 @@ async def processar_pagamento(
     valor_frete_calc = round(payload.valor_frete, 2)
     valor_total_calc = round(subtotal_calc + valor_frete_calc, 2)
 
-    # Frete: nunca abaixo da cotação real mais barata da SuperFrete (peso/dimensões do catálogo)
+    # Frete: nunca abaixo da cotação real da SuperFrete (peso/dimensões do catálogo)
+    pacote_final: Optional[dict[str, float]] = normalizar_pacote(payload.pacote_ideal)
     try:
         cotacoes = await cotar_frete_superfrete(
             cep_clean,
             produtos_frete_do_catalogo([(i.produto_id, i.quantidade) for i in payload.itens]),
         )
         precos = [float(c["preco"]) for c in cotacoes if c.get("preco")]
+        escolhida = next(
+            (c for c in cotacoes if payload.servico_id is not None and str(c.get("id")) == str(payload.servico_id)),
+            None,
+        )
+        if escolhida and escolhida.get("preco"):
+            precos = [float(escolhida["preco"])]
+            # O pacote da recotação (servidor) prevalece sobre o enviado pelo navegador
+            pacote_final = normalizar_pacote(escolhida.get("pacote_ideal")) or pacote_final
         if precos and valor_frete_calc + 0.01 < min(precos):
             logger.warning(
                 "Frete abaixo da cotação real | enviado=%.2f | minimo=%.2f | cep=%s",
@@ -909,6 +1007,9 @@ async def processar_pagamento(
         "prazo_entrega_dias": payload.prazo_entrega_dias,
         "nfe_status": "pendente",
         "itens": itens_validados,
+        "servico_id": payload.servico_id,
+        "pacote_ideal": pacote_final
+        or pacote_do_catalogo([(i.produto_id, i.quantidade) for i in payload.itens]),
     }
 
     try:
@@ -1281,6 +1382,50 @@ async def asaas_webhook(
     if pedido_row and pedido_row.get("codigo_rastreio"):
         # Etiqueta já emitida em tentativa anterior: reaproveita e não gera outra
         rastreio = str(pedido_row["codigo_rastreio"])
+    elif pedido_row and pedido_row.get("servico_id"):
+        try:
+            endereco, volume, produtos, servico, nome_dest = montar_etiqueta_do_pedido(pedido_row)
+
+            async def salvar_order_id(order_id: str) -> None:
+                try:
+                    supabase.table("pedidos_lunatika").update(
+                        {"superfrete_order_id": order_id}
+                    ).eq("id", pedido_row["id"]).execute()
+                except Exception as upd_exc:
+                    logger.error(
+                        "[INTERVENÇÃO MANUAL] Etiqueta %s criada mas não salva no pedido %s: %s",
+                        order_id,
+                        pedido_row.get("numero_pedido"),
+                        str(upd_exc),
+                    )
+
+            rastreio, _ = await emitir_etiqueta_superfrete(
+                transaction_id=transaction_id,
+                customer_name=nome_dest,
+                paid_value=paid_value,
+                service_id=servico,
+                address=endereco,
+                package=volume,
+                items=produtos,
+                existing_order_id=pedido_row.get("superfrete_order_id") or None,
+                on_cart_created=salvar_order_id,
+                nfe_chave=pedido_row.get("nfe_chave_acesso") or None,
+            )
+        except httpx.HTTPStatusError as exc:
+            superfrete_erro = f"HTTP {exc.response.status_code}: {exc.response.text}"
+            logger.error(
+                "[INTERVENÇÃO MANUAL - ERRO SUPERFRETE%s] transaction_id=%s | detalhes=%s",
+                " - SEM SALDO" if exc.response.status_code == 409 else "",
+                transaction_id,
+                superfrete_erro,
+            )
+        except Exception as exc:
+            superfrete_erro = str(exc)
+            logger.exception(
+                "[INTERVENÇÃO MANUAL - FALHA SUPERFRETE] transaction_id=%s | erro=%s",
+                transaction_id,
+                superfrete_erro,
+            )
     elif payment.shipping_address:
         try:
             rastreio, _ = await emitir_etiqueta_superfrete(
@@ -1317,7 +1462,7 @@ async def asaas_webhook(
             )
     else:
         logger.warning(
-            "Endereço de entrega não informado no payload Asaas | transaction_id=%s | Etiqueta será emitida manualmente.",
+            "[INTERVENÇÃO MANUAL] Pedido sem servico_id (frete padrão/offline) | transaction_id=%s | Etiqueta deve ser emitida manualmente.",
             transaction_id,
         )
 

@@ -30,18 +30,42 @@ export interface CartItem {
   quantity: number;
 }
 
+interface PacoteIdeal {
+  weight: number;
+  height: number;
+  width: number;
+  length: number;
+}
+
 interface ShippingOption {
   id: string;
   nome: string;
   preco: number;
   prazo_dias: number;
+  /** Código do serviço SuperFrete (1=PAC, 2=SEDEX, 17=Mini Envios, 3=Jadlog, 31=Loggi) */
+  servico_id?: number;
+  /** Pacote retornado pela cotação /frete/calcular */
+  pacote_ideal?: PacoteIdeal | null;
 }
 
 const DEFAULT_SHIPPING_OPTIONS: ShippingOption[] = [
-  { id: 'pac', nome: 'Correios PAC', preco: 24.9, prazo_dias: 7 },
-  { id: 'sedex', nome: 'Correios SEDEX', preco: 39.9, prazo_dias: 3 },
-  { id: 'jadlog', nome: 'Jadlog Package', preco: 29.9, prazo_dias: 5 },
+  { id: 'pac', nome: 'Correios PAC', preco: 24.9, prazo_dias: 7, servico_id: 1 },
+  { id: 'sedex', nome: 'Correios SEDEX', preco: 39.9, prazo_dias: 3, servico_id: 2 },
+  { id: 'jadlog', nome: 'Jadlog Package', preco: 29.9, prazo_dias: 5, servico_id: 3 },
 ];
+
+/** Normaliza o package da SuperFrete ({weight,height,width,length} ou com `dimensions`). */
+function extrairPacote(raw: Record<string, unknown> | null | undefined): PacoteIdeal | null {
+  if (!raw) return null;
+  const dims = (raw.dimensions as Record<string, unknown> | undefined) ?? raw;
+  const pacote = {
+    weight: Number(raw.weight ?? dims.weight),
+    height: Number(dims.height),
+    width: Number(dims.width),
+    length: Number(dims.length),
+  };
+  return Object.values(pacote).every((v) => Number.isFinite(v) && v > 0) ? pacote : null;
+}
 
 interface ViaCepResponse {
   erro?: boolean;
@@ -170,6 +194,7 @@ export function CartDrawer({
                 transportadora?: string;
                 preco?: number;
                 prazo_dias?: number;
+                pacote_ideal?: Record<string, unknown> | null;
               }>;
             };
             const validQuotes = (freteData.opcoes || [])
@@ -179,6 +204,8 @@ export function CartDrawer({
                 nome: [q.transportadora, q.nome].filter(Boolean).join(' - ') || 'Transportadora',
                 preco: Number(q.preco),
                 prazo_dias: Number(q.prazo_dias || 5),
+                servico_id: Number.isFinite(Number(q.id)) ? Number(q.id) : undefined,
+                pacote_ideal: extrairPacote(q.pacote_ideal),
               }));
             if (validQuotes.length > 0) {
               setShippingOptions(validQuotes);
@@ -283,6 +310,8 @@ export function CartDrawer({
           valor: valorTotal,
           transportadora: selectedShipping?.nome || null,
           prazo_entrega_dias: selectedShipping?.prazo_dias || null,
+          servico_id: selectedShipping?.servico_id ?? null,
+          pacote_ideal: selectedShipping?.pacote_ideal ?? null,
           descricao,
           user_id: user?.id || null,
           itens: itensPayload,
