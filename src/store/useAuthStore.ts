@@ -181,6 +181,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       email,
       password,
       options: {
+        emailRedirectTo: 'https://lunatika.com.br',
         data: {
           nome_completo,
           cpf: cleanCpf,
