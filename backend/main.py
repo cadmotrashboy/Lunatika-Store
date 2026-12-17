@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from supabase import Client, create_client
 
+import mensagens
 from email_service import (
     build_campaign_email_html,
     build_order_confirmation_email_html,
@@ -703,6 +704,18 @@ app = FastAPI(
     ),
     version="2.0.0",
 )
+
+
+@app.on_event("startup")
+async def iniciar_aviso_de_rastreio() -> None:
+    # Desligado por padrão: envia WhatsApp a clientes reais. Ligue com RASTREIO_AUTO=true.
+    if os.getenv("RASTREIO_AUTO", "false").strip().lower() != "true":
+        return
+    import asyncio
+
+    app.state.tarefa_rastreio = asyncio.create_task(
+        mensagens.loop_rastreios(get_supabase_client, SUPERFRETE_BASE_URL, get_superfrete_headers)
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -1522,19 +1535,7 @@ async def asaas_webhook(
         )
 
     formatted_value = format_brl_value(paid_value)
-    if rastreio:
-        message_text = (
-            f"Olá, {customer_name}! Seu pacto foi selado. 🦇 "
-            f"Confirmamos o pagamento de R$ {formatted_value} na Lunátika Store. "
-            "A transportadora já foi acionada. "
-            f"Acompanhe a invocação dos seus artefatos por aqui: {rastreio}"
-        )
-    else:
-        message_text = (
-            f"Olá, {customer_name}! Seu pacto foi selado. 🦇 "
-            f"Confirmamos o pagamento de R$ {formatted_value} na Lunátika Store. "
-            "Seus artefatos já estão sendo invocados e logo enviaremos o rastreio das relíquias!"
-        )
+    message_text = mensagens.msg_pagamento_confirmado(customer_name, formatted_value, rastreio)
 
     evolution_endpoint = (
         f"{EVOLUTION_API_URL}/message/sendText/{EVOLUTION_INSTANCE_NAME}"
@@ -1544,7 +1545,7 @@ async def asaas_webhook(
         "Content-Type": "application/json",
     }
     evolution_payload = {
-        "number": phone_number,
+        "number": mensagens.numero_whatsapp(phone_number),
         "text": message_text,
     }
 
