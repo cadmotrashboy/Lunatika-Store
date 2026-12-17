@@ -1621,7 +1621,7 @@ class CampaignEmailRequest(BaseModel):
 ADMIN_EMAILS = {
     email_addr.strip().lower()
     for email_addr in os.getenv(
-        "ADMIN_EMAILS", "marketing@lunatika.com,marketing@lunatika.com.br"
+        "ADMIN_EMAILS", "marketing@lunatika.com.br"
     ).split(",")
     if email_addr.strip()
 }

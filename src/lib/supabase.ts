@@ -28,7 +28,7 @@ export const BACKEND_URL =
 
 export const ADMIN_EMAILS = (
   (import.meta.env.VITE_ADMIN_EMAILS as string | undefined) ||
-  'marketing@lunatika.com,marketing@lunatika.com.br'
+  'marketing@lunatika.com.br'
 )
   .split(',')
   .map((item) => item.trim().toLowerCase())

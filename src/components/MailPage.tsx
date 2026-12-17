@@ -363,11 +363,11 @@ export function MailPage() {
             {token ? (
               <>
                 A conta <code className="text-[#FFD700]">{userEmail}</code> não tem permissão
-                administrativa. Entre com <code className="text-[#FFD700]">marketing@lunatika.com</code>.
+                administrativa. Entre com <code className="text-[#FFD700]">marketing@lunatika.com.br</code>.
               </>
             ) : (
               <>
-                Autentique-se como administrador (<code className="text-[#FFD700]">marketing@lunatika.com</code>)
+                Autentique-se como administrador (<code className="text-[#FFD700]">marketing@lunatika.com.br</code>)
                 para acessar o webmail.
               </>
             )}

@@ -365,11 +365,11 @@ export function AdminEmailsPage() {
             {token ? (
               <>
                 A conta <code className="text-[#FFD700]">{userEmail}</code> não tem permissão
-                administrativa. Entre com <code className="text-[#FFD700]">marketing@lunatika.com</code>.
+                administrativa. Entre com <code className="text-[#FFD700]">marketing@lunatika.com.br</code>.
               </>
             ) : (
               <>
-                Faça login na conta administrativa (<code className="text-[#FFD700]">marketing@lunatika.com</code>)
+                Faça login na conta administrativa (<code className="text-[#FFD700]">marketing@lunatika.com.br</code>)
                 para acessar o painel de campanhas e histórico de e-mails.
               </>
             )}
