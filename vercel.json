@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/vps/:path*",
-      "destination": "http://184.174.34.144:8001/:path*"
+      "destination": "https://api.lunatika.com.br/:path*"
     },
     {
       "source": "/api/(.*)",

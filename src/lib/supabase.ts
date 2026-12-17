@@ -11,20 +11,19 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl!, supabaseAnonKey!)
   : null;
 
+const DEFAULT_BACKEND_URL = 'https://api.lunatika.com.br';
+
 const rawBackendUrl = (
-  (import.meta.env.VITE_BACKEND_URL as string | undefined) ||
-  'http://184.174.34.144:8001'
+  (import.meta.env.VITE_BACKEND_URL as string | undefined)?.trim() || DEFAULT_BACKEND_URL
 ).replace(/\/$/, '');
 
-// Usa o proxy /vps (Vercel em produção e Vite proxy em localhost) para evitar Mixed Content e CORS
+// Em página HTTPS o navegador bloqueia chamadas http:// (mixed content): usa o backend HTTPS padrão.
 export const BACKEND_URL =
-  typeof window !== 'undefined' && rawBackendUrl.startsWith('http://184.174.34.144')
-    ? '/vps'
-    : typeof window !== 'undefined' &&
-        window.location.protocol === 'https:' &&
-        rawBackendUrl.startsWith('http://')
-      ? '/vps'
-      : rawBackendUrl;
+  typeof window !== 'undefined' &&
+  window.location.protocol === 'https:' &&
+  rawBackendUrl.startsWith('http://')
+    ? DEFAULT_BACKEND_URL
+    : rawBackendUrl;
 
 export const ADMIN_EMAILS = (
   (import.meta.env.VITE_ADMIN_EMAILS as string | undefined) ||
