@@ -370,48 +370,81 @@ def _connect_imap() -> imaplib.IMAP4_SSL:
     return client
 
 
-def _fetch_inbox_sync(limit: int) -> list[dict[str, Any]]:
+def _parse_imap_folders(raw_list: list[Any]) -> list[str]:
+    folders: list[str] = []
+    for item in raw_list or []:
+        if not isinstance(item, bytes):
+            continue
+        decoded = item.decode("utf-8", errors="ignore")
+        # Exemplo Dovecot/Hostinger: (\HasNoChildren) "." "INBOX" ou (\Sent) "." INBOX.Sent
+        match = re.search(r'"([^"]+)"\s*$', decoded)
+        if match:
+            name = match.group(1)
+        else:
+            parts = decoded.split()
+            name = parts[-1].strip('"') if parts else ""
+        if name and name not in folders:
+            folders.append(name)
+    return folders
+
+
+def _fetch_inbox_sync(limit: int, folder: str = "INBOX") -> dict[str, Any]:
     client = _connect_imap()
     try:
-        status_sel, _ = client.select("INBOX", readonly=True)
+        folders: list[str] = []
+        try:
+            st_list, list_data = client.list()
+            if st_list == "OK" and list_data:
+                folders = _parse_imap_folders(list_data)
+        except Exception:
+            pass
+
+        target_folder = (folder or "INBOX").strip()
+        # Quota nomes com espaço ou ponto se necessário
+        select_arg = f'"{target_folder}"' if (" " in target_folder and not target_folder.startswith('"')) else target_folder
+        status_sel, sel_data = client.select(select_arg, readonly=True)
         if status_sel != "OK":
-            raise RuntimeError("Não foi possível abrir a pasta INBOX.")
+            raise RuntimeError(f"Não foi possível abrir a pasta IMAP '{target_folder}'.")
+
+        total_exists = 0
+        if sel_data and sel_data[0]:
+            try:
+                total_exists = int(sel_data[0].decode("utf-8", errors="ignore").strip())
+            except Exception:
+                total_exists = 0
 
         status_search, data = client.uid("search", None, "ALL")
         if status_search != "OK" or not data or not data[0]:
-            return []
+            return {
+                "items": [],
+                "meta": {
+                    "account": SMTP_USER,
+                    "imap_host": IMAP_HOST,
+                    "folder": target_folder,
+                    "total_in_folder": total_exists,
+                    "folders": folders,
+                },
+            }
 
         raw_uids = [u for u in data[0].split() if u.isdigit()]
-        # Ordena numericamente pelo UID (mais recente por último) e pega os `limit` mais novos
         sorted_uids = sorted(raw_uids, key=lambda u: int(u))
         recent_uids = list(reversed(sorted_uids[-limit:]))
         items: list[dict[str, Any]] = []
 
         for uid_bytes in recent_uids:
             uid_str = uid_bytes.decode("utf-8", errors="ignore")
-            # Busca leve: cabeçalhos principais + primeiros 800 bytes do corpo (evita baixar anexos grandes)
-            status_fetch, msg_data = client.uid(
-                "fetch",
-                uid_bytes,
-                "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.800>)",
-            )
+            # RFC 3501 simples e 100% compatível com Dovecot/Hostinger: pega FLAGS + HEADER completo
+            status_fetch, msg_data = client.uid("fetch", uid_bytes, "(FLAGS BODY.PEEK[HEADER])")
             if status_fetch != "OK" or not msg_data:
                 continue
 
             flags_line = ""
             header_bytes = b""
-            body_preview_bytes = b""
             for entry in msg_data:
                 if isinstance(entry, tuple):
-                    meta = entry[0].decode("utf-8", errors="ignore")
-                    if not flags_line:
-                        flags_line = meta
-                    elif "FLAGS" in meta:
-                        flags_line += " " + meta
-                    if "HEADER.FIELDS" in meta.upper():
+                    flags_line += " " + entry[0].decode("utf-8", errors="ignore")
+                    if isinstance(entry[1], bytes) and len(entry[1]) > len(header_bytes):
                         header_bytes = entry[1]
-                    elif "BODY[TEXT]" in meta.upper():
-                        body_preview_bytes = entry[1]
                 elif isinstance(entry, bytes):
                     flags_line += " " + entry.decode("utf-8", errors="ignore")
 
@@ -419,10 +452,6 @@ def _fetch_inbox_sync(limit: int) -> list[dict[str, Any]]:
                 continue
 
             msg = email.message_from_bytes(header_bytes)
-            raw_preview = body_preview_bytes.decode("utf-8", errors="replace")
-            preview_clean = re.sub(r"<[^>]+>", " ", raw_preview)
-            resumo = " ".join(preview_clean.split())[:140]
-
             raw_date = _decode_mime_words(msg.get("Date"))
             sort_ts = 0.0
             formatted_date = raw_date
@@ -433,6 +462,20 @@ def _fetch_inbox_sync(limit: int) -> list[dict[str, Any]]:
                     formatted_date = dt.strftime("%d/%m/%Y %H:%M")
                 except Exception:
                     pass
+
+            # Resumo opcional rápido (não descarta mensagem se falhar)
+            resumo = ""
+            try:
+                st_txt, txt_data = client.uid("fetch", uid_bytes, "(BODY.PEEK[TEXT]<0.500>)")
+                if st_txt == "OK" and txt_data:
+                    for entry in txt_data:
+                        if isinstance(entry, tuple) and isinstance(entry[1], bytes):
+                            raw_preview = entry[1].decode("utf-8", errors="replace")
+                            preview_clean = re.sub(r"<[^>]+>", " ", raw_preview)
+                            resumo = " ".join(preview_clean.split())[:140]
+                            break
+            except Exception:
+                pass
 
             items.append(
                 {
@@ -449,7 +492,17 @@ def _fetch_inbox_sync(limit: int) -> list[dict[str, Any]]:
         items.sort(key=lambda item: (item["_sort_ts"], int(item["uid"])), reverse=True)
         for item in items:
             item.pop("_sort_ts", None)
-        return items
+
+        return {
+            "items": items,
+            "meta": {
+                "account": SMTP_USER,
+                "imap_host": IMAP_HOST,
+                "folder": target_folder,
+                "total_in_folder": len(raw_uids),
+                "folders": folders,
+            },
+        }
     finally:
         try:
             client.logout()
@@ -457,15 +510,17 @@ def _fetch_inbox_sync(limit: int) -> list[dict[str, Any]]:
             pass
 
 
-async def fetch_inbox_emails(limit: int = 30) -> list[dict[str, Any]]:
+async def fetch_inbox_emails(limit: int = 30, folder: str = "INBOX") -> dict[str, Any]:
     safe_limit = max(1, min(limit, 100))
-    return await asyncio.to_thread(_fetch_inbox_sync, safe_limit)
+    return await asyncio.to_thread(_fetch_inbox_sync, safe_limit, folder)
 
 
-def _fetch_message_sync(uid: str) -> dict[str, Any]:
+def _fetch_message_sync(uid: str, folder: str = "INBOX") -> dict[str, Any]:
     client = _connect_imap()
     try:
-        client.select("INBOX", readonly=False)
+        target_folder = (folder or "INBOX").strip()
+        select_arg = f'"{target_folder}"' if (" " in target_folder and not target_folder.startswith('"')) else target_folder
+        client.select(select_arg, readonly=False)
         status_fetch, msg_data = client.uid("fetch", uid.encode("utf-8"), "(RFC822)")
         if status_fetch != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
             raise ValueError(f"E-mail UID {uid} não encontrado.")
@@ -493,8 +548,8 @@ def _fetch_message_sync(uid: str) -> dict[str, Any]:
             pass
 
 
-async def fetch_email_message(uid: str) -> dict[str, Any]:
-    return await asyncio.to_thread(_fetch_message_sync, uid)
+async def fetch_email_message(uid: str, folder: str = "INBOX") -> dict[str, Any]:
+    return await asyncio.to_thread(_fetch_message_sync, uid, folder)
 
 
 def _delete_message_sync(uid: str) -> None:

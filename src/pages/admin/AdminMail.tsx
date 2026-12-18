@@ -16,11 +16,15 @@ import {
   sendWebmail,
   type FullMessage,
   type InboxItem,
+  type InboxMeta,
 } from '../../services/mailApi';
 
 interface AdminMailProps {
   token: string;
   inbox: InboxItem[];
+  inboxMeta: InboxMeta | null;
+  currentFolder: string;
+  onChangeFolder: (folder: string) => void;
   loadingInbox: boolean;
   lastSync: Date | null;
   inboxError: string | null;
@@ -49,6 +53,9 @@ function extractEmailAddress(raw: string): string {
 export function AdminMail({
   token,
   inbox,
+  inboxMeta,
+  currentFolder,
+  onChangeFolder,
   loadingInbox,
   lastSync,
   inboxError,
@@ -92,7 +99,7 @@ export function AdminMail({
     setSelectedUid(item.uid);
     setLoadingMessage(true);
     try {
-      const full = await fetchMessage(token, item.uid);
+      const full = await fetchMessage(token, item.uid, currentFolder);
       setSelectedMessage(full);
       onMarkAsRead(item.uid);
     } catch (err) {
@@ -201,6 +208,25 @@ export function AdminMail({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {inboxMeta && inboxMeta.folders.length > 0 && (
+            <select
+              aria-label="Selecionar pasta IMAP"
+              value={currentFolder}
+              onChange={(e) => {
+                setSelectedUid(null);
+                setSelectedMessage(null);
+                onChangeFolder(e.target.value);
+              }}
+              className="min-h-[38px] bg-[#0A0A0D] border border-white/10 px-3 py-1.5 text-xs text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
+            >
+              {inboxMeta.folders.map((folderName) => (
+                <option key={folderName} value={folderName}>
+                  {folderName}
+                </option>
+              ))}
+            </select>
+          )}
+
           <div className="inline-flex border border-white/10 bg-[#0A0A0D]">
             <button
               type="button"
@@ -274,6 +300,12 @@ export function AdminMail({
                   ? 'Todos os e-mails da caixa já foram lidos.'
                   : 'Tente outro termo de busca ou sincronize a caixa IMAP.'}
               </p>
+              {inboxMeta && (
+                <p className="tabular-nums text-[11px] font-mono text-[#A1A1AA]/75 pt-2">
+                  Conta: {inboxMeta.account} · Pasta: {inboxMeta.folder} ({inboxMeta.total_in_folder}{' '}
+                  no servidor)
+                </p>
+              )}
             </div>
           ) : (
             filteredInbox.map((item) => {

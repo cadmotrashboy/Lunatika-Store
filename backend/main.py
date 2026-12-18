@@ -1761,14 +1761,14 @@ class WebmailSendRequest(BaseModel):
 @app.get("/mail/inbox", status_code=status.HTTP_200_OK, tags=["Webmail"])
 async def webmail_inbox(
     limit: int = 30,
+    folder: str = "INBOX",
     _admin: str = Depends(verify_admin_user),
 ) -> dict[str, Any]:
-    """Lista os últimos e-mails recebidos na caixa INBOX via IMAP."""
+    """Lista os últimos e-mails recebidos na pasta IMAP solicitada (padrão INBOX)."""
     try:
-        items = await fetch_inbox_emails(limit=limit)
-        return {"items": items}
+        return await fetch_inbox_emails(limit=limit, folder=folder)
     except Exception as exc:
-        logger.exception("Erro ao ler INBOX via IMAP: %s", str(exc))
+        logger.exception("Erro ao ler pasta IMAP '%s': %s", folder, str(exc))
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Falha ao conectar no IMAP: {exc}",
@@ -1778,11 +1778,12 @@ async def webmail_inbox(
 @app.get("/mail/message/{uid}", status_code=status.HTTP_200_OK, tags=["Webmail"])
 async def webmail_get_message(
     uid: str,
+    folder: str = "INBOX",
     _admin: str = Depends(verify_admin_user),
 ) -> dict[str, Any]:
     """Busca o conteúdo completo de um e-mail pelo UID e marca como lido."""
     try:
-        return await fetch_email_message(uid)
+        return await fetch_email_message(uid, folder=folder)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:

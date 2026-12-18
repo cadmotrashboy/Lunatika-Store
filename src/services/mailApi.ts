@@ -9,6 +9,19 @@ export interface InboxItem {
   resumo: string;
 }
 
+export interface InboxMeta {
+  account: string;
+  imap_host: string;
+  folder: string;
+  total_in_folder: number;
+  folders: string[];
+}
+
+export interface InboxResponse {
+  items: InboxItem[];
+  meta?: InboxMeta;
+}
+
 export interface FullMessage {
   uid: string;
   remetente: string;
@@ -191,16 +204,30 @@ export async function checkBackendHealth(): Promise<BackendHealth> {
   }
 }
 
-export async function fetchInbox(token: string, limit = 30): Promise<InboxItem[]> {
-  const data = await apiRequest<{ items?: InboxItem[] }>(
-    `/mail/inbox?limit=${encodeURIComponent(String(limit))}`,
+export async function fetchInbox(
+  token: string,
+  limit = 30,
+  folder = 'INBOX'
+): Promise<InboxResponse> {
+  const data = await apiRequest<{ items?: InboxItem[]; meta?: InboxMeta }>(
+    `/mail/inbox?limit=${encodeURIComponent(String(limit))}&folder=${encodeURIComponent(folder)}`,
     token
   );
-  return Array.isArray(data.items) ? data.items : [];
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    meta: data.meta,
+  };
 }
 
-export async function fetchMessage(token: string, uid: string): Promise<FullMessage> {
-  return apiRequest<FullMessage>(`/mail/message/${encodeURIComponent(uid)}`, token);
+export async function fetchMessage(
+  token: string,
+  uid: string,
+  folder = 'INBOX'
+): Promise<FullMessage> {
+  return apiRequest<FullMessage>(
+    `/mail/message/${encodeURIComponent(uid)}?folder=${encodeURIComponent(folder)}`,
+    token
+  );
 }
 
 export async function deleteMessage(token: string, uid: string): Promise<void> {

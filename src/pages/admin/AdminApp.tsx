@@ -8,6 +8,7 @@ import {
   type BackendHealth,
   type EmailLogItem,
   type InboxItem,
+  type InboxMeta,
   type PedidoAdmin,
 } from '../../services/mailApi';
 import { AdminCampaigns } from './AdminCampaigns';
@@ -32,6 +33,8 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
     resolveAdminRoute(window.location.pathname)
   );
   const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [inboxMeta, setInboxMeta] = useState<InboxMeta | null>(null);
+  const [inboxFolder, setInboxFolder] = useState<string>('INBOX');
   const [logs, setLogs] = useState<EmailLogItem[]>([]);
   const [pedidos, setPedidos] = useState<PedidoAdmin[]>([]);
   const [health, setHealth] = useState<BackendHealth>({ online: false, latencyMs: null });
@@ -79,21 +82,26 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
     setHealth(res);
   }, []);
 
-  const loadInbox = useCallback(async () => {
-    setLoadingInbox(true);
-    setInboxError(null);
-    try {
-      const items = await fetchInbox(token, 30);
-      setInbox(items);
-      setLastInboxSync(new Date());
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao sincronizar caixa de entrada.';
-      setInboxError(msg);
-      notify('err', msg);
-    } finally {
-      setLoadingInbox(false);
-    }
-  }, [token, notify]);
+  const loadInbox = useCallback(
+    async (folderOverride?: string) => {
+      const targetFolder = folderOverride ?? inboxFolder;
+      setLoadingInbox(true);
+      setInboxError(null);
+      try {
+        const res = await fetchInbox(token, 30, targetFolder);
+        setInbox(res.items);
+        if (res.meta) setInboxMeta(res.meta);
+        setLastInboxSync(new Date());
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro ao sincronizar caixa de entrada.';
+        setInboxError(msg);
+        notify('err', msg);
+      } finally {
+        setLoadingInbox(false);
+      }
+    },
+    [token, inboxFolder, notify]
+  );
 
   const loadLogs = useCallback(async () => {
     setLoadingLogs(true);
@@ -236,10 +244,16 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
         <AdminMail
           token={token}
           inbox={inbox}
+          inboxMeta={inboxMeta}
+          currentFolder={inboxFolder}
+          onChangeFolder={(nextFolder) => {
+            setInboxFolder(nextFolder);
+            void loadInbox(nextFolder);
+          }}
           loadingInbox={loadingInbox}
           lastSync={lastInboxSync}
           inboxError={inboxError}
-          onSyncInbox={loadInbox}
+          onSyncInbox={() => loadInbox(inboxFolder)}
           onEmailSent={loadLogs}
           onMarkAsRead={(uid) =>
             setInbox((prev) => prev.map((m) => (m.uid === uid ? { ...m, lido: true } : m)))
