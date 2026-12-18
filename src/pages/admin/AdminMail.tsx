@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Folder,
   Inbox,
   PenSquare,
   RefreshCw,
@@ -48,6 +49,31 @@ function sanitizeEmailHtml(rawHtml: string): string {
 function extractEmailAddress(raw: string): string {
   const match = raw.match(/<([^>]+)>/);
   return (match ? match[1] : raw).trim();
+}
+
+const IMAP_FOLDER_LABELS: Record<string, string> = {
+  INBOX: 'Caixa de Entrada',
+  'INBOX.Sent': 'Enviados',
+  Sent: 'Enviados',
+  'INBOX.Junk': 'Spam',
+  Junk: 'Spam',
+  Spam: 'Spam',
+  'INBOX.Trash': 'Lixeira',
+  Trash: 'Lixeira',
+  'INBOX.Drafts': 'Rascunhos',
+  Drafts: 'Rascunhos',
+};
+
+function formatImapFolderLabel(folderName: string): string {
+  if (IMAP_FOLDER_LABELS[folderName]) {
+    return IMAP_FOLDER_LABELS[folderName];
+  }
+  const normalized = folderName.trim();
+  const matchedKey = Object.keys(IMAP_FOLDER_LABELS).find(
+    (key) => key.toLowerCase() === normalized.toLowerCase()
+  );
+  if (matchedKey) return IMAP_FOLDER_LABELS[matchedKey];
+  return normalized.replace(/^INBOX\./i, '');
 }
 
 const EMAIL_BASE_CSS = `html, body { color-scheme: light !important; background-color: #ffffff; color: #111827; margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; word-break: break-word; }
@@ -221,13 +247,13 @@ export function AdminMail({
   return (
     <div className="h-[calc(100vh-3.5rem)] md:h-screen flex flex-col bg-[#0A0A0D]">
       {/* Cabeçalho + Barra de Controles */}
-      <div className="px-5 py-4 border-b border-white/10 bg-[#13131A] space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.24em] text-[#FFD700]">
-              marketing@lunatika.com.br
+      <div className="px-4 sm:px-5 py-4 border-b border-white/10 bg-[#13131A] space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase tracking-[0.24em] text-[#FFD700] truncate">
+              {inboxMeta?.account || 'marketing@lunatika.com.br'}
             </p>
-            <div className="flex items-baseline gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-0.5">
               <h1 className="font-display text-xl tracking-[0.06em] text-[#F4F4F6]">Webmail</h1>
               {lastSync && (
                 <span className="tabular-nums text-[11px] text-[#A1A1AA]">
@@ -236,80 +262,88 @@ export function AdminMail({
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void onSyncInbox()}
               disabled={loadingInbox}
-              className="min-h-[40px] inline-flex items-center gap-2 border border-white/10 bg-[#0A0A0D] px-3.5 py-2 text-xs font-medium uppercase tracking-[0.14em] text-[#F4F4F6] hover:border-white/25 transition-colors cursor-pointer disabled:opacity-50"
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 border border-white/10 bg-[#0A0A0D] px-3.5 py-2 text-xs font-medium uppercase tracking-[0.14em] text-[#F4F4F6] hover:border-white/25 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FFD700]"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#FFD700] ${loadingInbox ? 'animate-spin' : ''}`} />
-              Sincronizar
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#FFD700] shrink-0 ${loadingInbox ? 'animate-spin' : ''}`}
+              />
+              <span>Sincronizar</span>
             </button>
             <button
               type="button"
               onClick={handleOpenCompose}
-              className="min-h-[40px] inline-flex items-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-bold text-xs uppercase tracking-[0.16em] px-4 py-2 hover:bg-[#F5F5DC] transition-colors cursor-pointer"
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-bold text-xs uppercase tracking-[0.16em] px-4 py-2 hover:bg-[#F5F5DC] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FFD700]"
             >
-              <PenSquare className="w-4 h-4" />
-              Escrever
+              <PenSquare className="w-4 h-4 shrink-0" />
+              <span>Escrever</span>
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {inboxMeta && inboxMeta.folders.length > 0 && (
-            <select
-              aria-label="Selecionar pasta IMAP"
-              value={currentFolder}
-              onChange={(e) => {
-                setSelectedUid(null);
-                setSelectedMessage(null);
-                onChangeFolder(e.target.value);
-              }}
-              className="min-h-[38px] bg-[#0A0A0D] border border-white/10 px-3 py-1.5 text-xs text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
-            >
-              {inboxMeta.folders.map((folderName) => (
-                <option key={folderName} value={folderName}>
-                  {folderName}
-                </option>
-              ))}
-            </select>
-          )}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+            {inboxMeta && inboxMeta.folders.length > 0 && (
+              <div className="relative flex items-center">
+                <Folder className="w-3.5 h-3.5 text-[#FFD700] absolute left-3 pointer-events-none" />
+                <select
+                  aria-label="Selecionar pasta de e-mail"
+                  value={currentFolder}
+                  onChange={(e) => {
+                    setSelectedUid(null);
+                    setSelectedMessage(null);
+                    onChangeFolder(e.target.value);
+                  }}
+                  className="w-full sm:w-auto min-w-[170px] min-h-[40px] bg-[#0A0A0D] border border-white/10 pl-8 pr-8 py-2 text-xs font-medium text-[#F4F4F6] focus:outline-none focus:border-[#FFD700] cursor-pointer"
+                >
+                  {inboxMeta.folders.map((folderName) => (
+                    <option key={folderName} value={folderName}>
+                      {formatImapFolderLabel(folderName)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-          <div className="inline-flex border border-white/10 bg-[#0A0A0D]">
-            <button
-              type="button"
-              onClick={() => setFilterMode('all')}
-              className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer tabular-nums ${
-                filterMode === 'all'
-                  ? 'bg-[#1C1C26] text-[#F4F4F6] border-r border-white/10'
-                  : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
-              }`}
-            >
-              Todos ({inbox.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterMode('unread')}
-              className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer tabular-nums ${
-                filterMode === 'unread'
-                  ? 'bg-rose-950/70 text-rose-200'
-                  : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
-              }`}
-            >
-              Não lidos ({unreadCount})
-            </button>
+            <div className="grid grid-cols-2 sm:inline-flex border border-white/10 bg-[#0A0A0D] shrink-0">
+              <button
+                type="button"
+                onClick={() => setFilterMode('all')}
+                className={`min-h-[40px] px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                  filterMode === 'all'
+                    ? 'bg-[#1C1C26] text-[#F4F4F6] border-r border-white/10'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F6] border-r border-white/10'
+                }`}
+              >
+                Todos ({inbox.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode('unread')}
+                className={`min-h-[40px] px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                  filterMode === 'unread'
+                    ? 'bg-rose-950/70 text-rose-200'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+                }`}
+              >
+                Não lidos ({unreadCount})
+              </button>
+            </div>
           </div>
 
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar por assunto, remetente ou trecho…"
-              className="w-full min-h-[38px] bg-[#0A0A0D] border border-white/10 pl-10 pr-3 py-2 text-xs text-[#F4F4F6] placeholder:text-[#A1A1AA]/70 focus:outline-none focus:border-[#FFD700]"
+              className="w-full min-h-[40px] bg-[#0A0A0D] border border-white/10 pl-10 pr-3 py-2 text-xs text-[#F4F4F6] placeholder:text-[#A1A1AA]/70 focus:outline-none focus:border-[#FFD700]"
             />
           </div>
         </div>
@@ -352,8 +386,8 @@ export function AdminMail({
               </p>
               {inboxMeta && (
                 <p className="tabular-nums text-[11px] font-mono text-[#A1A1AA]/75 pt-2">
-                  Conta: {inboxMeta.account} · Pasta: {inboxMeta.folder} ({inboxMeta.total_in_folder}{' '}
-                  no servidor)
+                  Conta: {inboxMeta.account} · Pasta: {formatImapFolderLabel(inboxMeta.folder)} (
+                  {inboxMeta.total_in_folder} no servidor)
                 </p>
               )}
             </div>
