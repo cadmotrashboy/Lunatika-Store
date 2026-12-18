@@ -6,7 +6,7 @@ import os
 import re
 from email.header import decode_header
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, parsedate_to_datetime
 from typing import Any, Optional
 
 import aiosmtplib
@@ -381,42 +381,74 @@ def _fetch_inbox_sync(limit: int) -> list[dict[str, Any]]:
         if status_search != "OK" or not data or not data[0]:
             return []
 
-        uids = data[0].split()
-        recent_uids = list(reversed(uids[-limit:]))
+        raw_uids = [u for u in data[0].split() if u.isdigit()]
+        # Ordena numericamente pelo UID (mais recente por último) e pega os `limit` mais novos
+        sorted_uids = sorted(raw_uids, key=lambda u: int(u))
+        recent_uids = list(reversed(sorted_uids[-limit:]))
         items: list[dict[str, Any]] = []
 
         for uid_bytes in recent_uids:
             uid_str = uid_bytes.decode("utf-8", errors="ignore")
-            status_fetch, msg_data = client.uid("fetch", uid_bytes, "(FLAGS BODY.PEEK[])")
+            # Busca leve: cabeçalhos principais + primeiros 800 bytes do corpo (evita baixar anexos grandes)
+            status_fetch, msg_data = client.uid(
+                "fetch",
+                uid_bytes,
+                "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)] BODY.PEEK[TEXT]<0.800>)",
+            )
             if status_fetch != "OK" or not msg_data:
                 continue
 
-            raw_email = None
             flags_line = ""
+            header_bytes = b""
+            body_preview_bytes = b""
             for entry in msg_data:
                 if isinstance(entry, tuple):
-                    flags_line = entry[0].decode("utf-8", errors="ignore")
-                    raw_email = entry[1]
-                    break
+                    meta = entry[0].decode("utf-8", errors="ignore")
+                    if not flags_line:
+                        flags_line = meta
+                    elif "FLAGS" in meta:
+                        flags_line += " " + meta
+                    if "HEADER.FIELDS" in meta.upper():
+                        header_bytes = entry[1]
+                    elif "BODY[TEXT]" in meta.upper():
+                        body_preview_bytes = entry[1]
+                elif isinstance(entry, bytes):
+                    flags_line += " " + entry.decode("utf-8", errors="ignore")
 
-            if not raw_email:
+            if not header_bytes:
                 continue
 
-            msg = email.message_from_bytes(raw_email)
-            plain, html = _extract_bodies(msg)
-            preview_source = plain or re.sub(r"<[^>]+>", " ", html)
-            resumo = " ".join(preview_source.split())[:140]
+            msg = email.message_from_bytes(header_bytes)
+            raw_preview = body_preview_bytes.decode("utf-8", errors="replace")
+            preview_clean = re.sub(r"<[^>]+>", " ", raw_preview)
+            resumo = " ".join(preview_clean.split())[:140]
+
+            raw_date = _decode_mime_words(msg.get("Date"))
+            sort_ts = 0.0
+            formatted_date = raw_date
+            if raw_date:
+                try:
+                    dt = parsedate_to_datetime(raw_date)
+                    sort_ts = dt.timestamp()
+                    formatted_date = dt.strftime("%d/%m/%Y %H:%M")
+                except Exception:
+                    pass
 
             items.append(
                 {
                     "uid": uid_str,
                     "remetente": _decode_mime_words(msg.get("From")),
                     "assunto": _decode_mime_words(msg.get("Subject")) or "(Sem assunto)",
-                    "data": _decode_mime_words(msg.get("Date")),
+                    "data": formatted_date,
                     "lido": "\\Seen" in flags_line,
                     "resumo": resumo,
+                    "_sort_ts": sort_ts,
                 }
             )
+
+        items.sort(key=lambda item: (item["_sort_ts"], int(item["uid"])), reverse=True)
+        for item in items:
+            item.pop("_sort_ts", None)
         return items
     finally:
         try:

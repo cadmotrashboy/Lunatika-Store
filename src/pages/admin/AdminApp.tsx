@@ -38,6 +38,8 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [loadingPedidos, setLoadingPedidos] = useState(false);
+  const [lastInboxSync, setLastInboxSync] = useState<Date | null>(null);
+  const [inboxError, setInboxError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const notify = useCallback((type: 'ok' | 'err', text: string) => {
@@ -79,11 +81,15 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
 
   const loadInbox = useCallback(async () => {
     setLoadingInbox(true);
+    setInboxError(null);
     try {
       const items = await fetchInbox(token, 30);
       setInbox(items);
+      setLastInboxSync(new Date());
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'Erro ao sincronizar caixa de entrada.');
+      const msg = err instanceof Error ? err.message : 'Erro ao sincronizar caixa de entrada.';
+      setInboxError(msg);
+      notify('err', msg);
     } finally {
       setLoadingInbox(false);
     }
@@ -120,6 +126,37 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Re-sincroniza ao trocar para a aba Webmail, ao voltar para a aba do navegador e a cada 45s
+  useEffect(() => {
+    if (route === '/admin/mail') {
+      void loadInbox();
+    } else if (route === '/admin/logs') {
+      void loadLogs();
+    } else if (route === '/admin/pedidos') {
+      void loadPedidos();
+    }
+  }, [route, loadInbox, loadLogs, loadPedidos]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadInbox();
+        void loadLogs();
+      }
+    };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadInbox();
+      }
+    }, 45_000);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loadInbox, loadLogs]);
 
   const unreadCount = useMemo(() => inbox.filter((m) => !m.lido).length, [inbox]);
   const pendingOrdersCount = useMemo(
@@ -200,7 +237,10 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
           token={token}
           inbox={inbox}
           loadingInbox={loadingInbox}
+          lastSync={lastInboxSync}
+          inboxError={inboxError}
           onSyncInbox={loadInbox}
+          onEmailSent={loadLogs}
           onMarkAsRead={(uid) =>
             setInbox((prev) => prev.map((m) => (m.uid === uid ? { ...m, lido: true } : m)))
           }

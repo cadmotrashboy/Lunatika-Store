@@ -132,13 +132,18 @@ async function apiRequest<T>(
   token: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const url = `${BACKEND_URL}${path}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const cacheBust =
+    method === 'GET' ? `${path.includes('?') ? '&' : '?'}_ts=${Date.now()}` : '';
+  const url = `${BACKEND_URL}${path}${cacheBust}`;
   let resp: Response;
   try {
     resp = await fetch(url, {
+      cache: 'no-store',
       ...options,
       headers: {
         Authorization: `Bearer ${token}`,
+        ...(method === 'GET' ? { 'Cache-Control': 'no-cache' } : {}),
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         ...(options.headers || {}),
       },
@@ -167,7 +172,10 @@ async function apiRequest<T>(
 export async function checkBackendHealth(): Promise<BackendHealth> {
   const start = performance.now();
   try {
-    const resp = await fetch(`${BACKEND_URL}/health`, { method: 'GET' });
+    const resp = await fetch(`${BACKEND_URL}/health?_ts=${Date.now()}`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
     const latencyMs = Math.round(performance.now() - start);
     return {
       online: resp.ok,

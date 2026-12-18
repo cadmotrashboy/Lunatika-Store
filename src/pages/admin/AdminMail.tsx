@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Inbox, PenSquare, RefreshCw, Reply, Search, Send, Trash2, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Inbox,
+  PenSquare,
+  RefreshCw,
+  Reply,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   deleteMessage,
   fetchMessage,
@@ -12,7 +22,10 @@ interface AdminMailProps {
   token: string;
   inbox: InboxItem[];
   loadingInbox: boolean;
+  lastSync: Date | null;
+  inboxError: string | null;
   onSyncInbox: () => Promise<void>;
+  onEmailSent: () => Promise<void>;
   onMarkAsRead: (uid: string) => void;
   onRemoveFromInbox: (uid: string) => void;
   onNotify: (type: 'ok' | 'err', text: string) => void;
@@ -37,7 +50,10 @@ export function AdminMail({
   token,
   inbox,
   loadingInbox,
+  lastSync,
+  inboxError,
   onSyncInbox,
+  onEmailSent,
   onMarkAsRead,
   onRemoveFromInbox,
   onNotify,
@@ -135,6 +151,7 @@ export function AdminMail({
       });
       onNotify('ok', `E-mail enviado para ${toEmail.trim()}.`);
       setComposeOpen(false);
+      void onEmailSent();
     } catch (err) {
       onNotify('err', err instanceof Error ? err.message : 'Falha ao enviar e-mail.');
     } finally {
@@ -153,7 +170,14 @@ export function AdminMail({
             <p className="text-[10px] uppercase tracking-[0.24em] text-[#FFD700]">
               marketing@lunatika.com.br
             </p>
-            <h1 className="font-display text-xl tracking-[0.06em] text-[#F4F4F6]">Webmail</h1>
+            <div className="flex items-baseline gap-3">
+              <h1 className="font-display text-xl tracking-[0.06em] text-[#F4F4F6]">Webmail</h1>
+              {lastSync && (
+                <span className="tabular-nums text-[11px] text-[#A1A1AA]">
+                  Sincronizado às {lastSync.toLocaleTimeString('pt-BR')}
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -213,6 +237,22 @@ export function AdminMail({
             />
           </div>
         </div>
+
+        {inboxError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-rose-500/40 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-200">
+            <span className="inline-flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              {inboxError}
+            </span>
+            <button
+              type="button"
+              onClick={() => void onSyncInbox()}
+              className="underline text-[#FFD700] hover:text-white cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Lista + Leitor */}
