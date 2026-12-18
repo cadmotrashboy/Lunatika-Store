@@ -13,9 +13,17 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
 const DEFAULT_BACKEND_URL = 'https://api.lunatika.com.br';
 
-const rawBackendUrl = (
-  (import.meta.env.VITE_BACKEND_URL as string | undefined)?.trim() || DEFAULT_BACKEND_URL
-).replace(/\/$/, '');
+const envBackendUrl = (import.meta.env.VITE_BACKEND_URL as string | undefined)?.trim() ?? '';
+
+// Só aceita URL http(s) limpa ou caminho começando em "/". Um valor malformado (ex.: link markdown
+// colado no painel da Vercel) viraria caminho relativo e as chamadas cairiam no próprio site.
+const isValidBackendUrl = /^(https?:\/\/|\/)[^\s()[\]<>"'`]*$/.test(envBackendUrl);
+
+if (envBackendUrl && !isValidBackendUrl) {
+  console.warn(`VITE_BACKEND_URL inválida ignorada: ${envBackendUrl}`);
+}
+
+const rawBackendUrl = (isValidBackendUrl ? envBackendUrl : DEFAULT_BACKEND_URL).replace(/\/$/, '');
 
 // Em página HTTPS o navegador bloqueia chamadas http:// (mixed content): usa o backend HTTPS padrão.
 export const BACKEND_URL =

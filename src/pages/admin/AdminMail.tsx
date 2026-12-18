@@ -382,16 +382,19 @@ export function AdminMail({
                     <Reply className="w-3.5 h-3.5" />
                     Responder
                   </button>
-                  <button
-                    type="button"
-                    title="Mover e-mail para a lixeira"
-                    aria-label="Excluir e-mail"
-                    onClick={() => void handleDelete(selectedMessage.uid)}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 border border-rose-500/40 bg-rose-950/30 text-rose-300 text-xs uppercase tracking-[0.14em] px-3 py-2 hover:bg-rose-900/50 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Excluir
-                  </button>
+                  {/* A API só exclui da INBOX (UIDs são por pasta) */}
+                  {currentFolder === 'INBOX' && (
+                    <button
+                      type="button"
+                      title="Mover e-mail para a lixeira"
+                      aria-label="Excluir e-mail"
+                      onClick={() => void handleDelete(selectedMessage.uid)}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 border border-rose-500/40 bg-rose-950/30 text-rose-300 text-xs uppercase tracking-[0.14em] px-3 py-2 hover:bg-rose-900/50 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Excluir
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto p-6 bg-[#0A0A0D]">

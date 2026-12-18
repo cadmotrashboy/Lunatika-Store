@@ -168,15 +168,21 @@ async function apiRequest<T>(
 
   const rawText = await resp.text();
   let data: Record<string, unknown> = {};
+  let isJson = true;
   try {
-    data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+    data = JSON.parse(rawText) as Record<string, unknown>;
   } catch {
-    data = {};
+    isJson = false;
   }
 
   if (!resp.ok) {
     const detail = typeof data.detail === 'string' ? data.detail : `Erro HTTP ${resp.status}`;
     throw new Error(detail);
+  }
+
+  // 200 sem JSON = a chamada não chegou na API (ex.: o site devolveu o index.html)
+  if (!isJson) {
+    throw new Error(`Resposta inválida do backend (${url}): não é JSON.`);
   }
 
   return data as T;
@@ -190,10 +196,12 @@ export async function checkBackendHealth(): Promise<BackendHealth> {
       cache: 'no-store',
     });
     const latencyMs = Math.round(performance.now() - start);
+    const body = (await resp.json().catch(() => null)) as { status?: string } | null;
+    const online = resp.ok && body?.status === 'ok';
     return {
-      online: resp.ok,
+      online,
       latencyMs,
-      error: resp.ok ? undefined : `HTTP ${resp.status}`,
+      error: online ? undefined : resp.ok ? 'Resposta inválida do backend' : `HTTP ${resp.status}`,
     };
   } catch (err) {
     return {
