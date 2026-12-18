@@ -50,6 +50,56 @@ function extractEmailAddress(raw: string): string {
   return (match ? match[1] : raw).trim();
 }
 
+const EMAIL_BASE_CSS = `html, body { color-scheme: light !important; background-color: #ffffff; color: #111827; margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; word-break: break-word; }
+img { max-width: 100%; height: auto; }`;
+
+const EMAIL_HEAD = `<meta charset="utf-8" />
+<meta name="color-scheme" content="light only" />
+<meta name="supported-color-schemes" content="light only" />
+<base target="_blank" />
+<style>${EMAIL_BASE_CSS}</style>`;
+
+const EMAIL_MIN_HEIGHT = 360;
+
+function buildEmailDocument(rawHtml: string): string {
+  const doc = new DOMParser().parseFromString(sanitizeEmailHtml(rawHtml), 'text/html');
+  // Remove o que sobrescreveria o tema claro ou redirecionaria o quadro
+  doc
+    .querySelectorAll(
+      'base, meta[http-equiv="refresh" i], meta[name="color-scheme" i], meta[name="supported-color-schemes" i]'
+    )
+    .forEach((node) => node.remove());
+  // Nem todo navegador respeita o color-scheme do iframe: neutraliza o modo escuro do próprio e-mail
+  doc.querySelectorAll('style').forEach((style) => {
+    style.textContent = (style.textContent ?? '').replace(
+      /\(\s*prefers-color-scheme\s*:\s*dark\s*\)/gi,
+      '(max-width: 0px)'
+    );
+  });
+  // No início do <head>, para o CSS do e-mail continuar podendo sobrescrever o estilo base
+  doc.head.insertAdjacentHTML('afterbegin', EMAIL_HEAD);
+  return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
+}
+
+function EmailFrame({ html, title }: { html: string; title: string }) {
+  const [height, setHeight] = useState(EMAIL_MIN_HEIGHT);
+  const srcDoc = useMemo(() => buildEmailDocument(html), [html]);
+
+  return (
+    <iframe
+      title={title}
+      srcDoc={srcDoc}
+      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      onLoad={(e) => {
+        const root = e.currentTarget.contentDocument?.documentElement;
+        if (root) setHeight(Math.max(EMAIL_MIN_HEIGHT, root.scrollHeight));
+      }}
+      className="block w-full border-0 bg-white"
+      style={{ colorScheme: 'light', height }}
+    />
+  );
+}
+
 export function AdminMail({
   token,
   inbox,
@@ -399,9 +449,10 @@ export function AdminMail({
               </div>
               <div className="flex-1 overflow-y-auto p-6 bg-[#0A0A0D]">
                 {selectedMessage.html ? (
-                  <div
-                    className="prose prose-invert max-w-none text-sm text-[#F4F4F6]"
-                    dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(selectedMessage.html) }}
+                  <EmailFrame
+                    key={`${currentFolder}:${selectedMessage.uid}`}
+                    html={selectedMessage.html}
+                    title={selectedMessage.assunto}
                   />
                 ) : (
                   <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[#F4F4F6]">
