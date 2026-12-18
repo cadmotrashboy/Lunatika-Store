@@ -48,44 +48,55 @@ export function AdminCampaigns({ token, onCampaignSent, onNotify }: AdminCampaig
   };
 
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
-      <div className="border-b border-zinc-800 pb-5">
-        <p className="text-[11px] uppercase tracking-[0.25em] text-[#FFD700]">Marketing</p>
-        <h1 className="text-2xl font-bold tracking-wide mt-1">Disparador de Campanhas</h1>
+    <div className="p-5 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      <div className="border-b border-white/10 pb-6">
+        <p className="font-sans text-[11px] uppercase tracking-[0.26em] text-[#FFD700]">
+          Comunicação & Marketing
+        </p>
+        <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] text-[#F4F4F6] mt-1">
+          Disparador de Campanhas
+        </h1>
+        <p className="font-sans text-xs text-[#A1A1AA] mt-1">
+          Crie avisos de drops, pré-vendas e novidades com pré-visualização fiel ao e-mail da loja.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Esquerda: Formulário */}
-        <section className="bg-[#0A0A0A] border border-zinc-800 p-6">
+        <section className="bg-[#13131A] border border-white/10 p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs uppercase tracking-widest mb-1.5">Assunto</label>
+              <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                Assunto do e-mail
+              </label>
               <input
                 type="text"
                 required
                 value={assunto}
                 onChange={(e) => setAssunto(e.target.value)}
-                placeholder="Ex: Nova Coleção Nocturne disponível"
-                className="w-full bg-black border border-zinc-800 px-3 py-2.5 text-sm text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                placeholder="Ex.: Nova coleção Nocturne liberada nas sombras"
+                className="w-full min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3.5 py-2.5 text-sm text-[#F4F4F6] placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#FFD700]"
               />
             </div>
 
             <div>
-              <label className="block text-xs uppercase tracking-widest mb-1.5">Público-alvo</label>
+              <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                Público-alvo
+              </label>
               <select
                 value={modo}
                 onChange={(e) => setModo(e.target.value as 'teste' | 'todos')}
-                className="w-full bg-black border border-zinc-800 px-3 py-2.5 text-sm text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                className="w-full min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3.5 py-2.5 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
               >
-                <option value="teste">Envio de Teste (E-mail único)</option>
-                <option value="todos">Todos os Clientes (perfis_lunatika)</option>
+                <option value="teste">Envio de teste (e-mail único)</option>
+                <option value="todos">Todos os clientes cadastrados (perfis_lunatika)</option>
               </select>
             </div>
 
             {modo === 'teste' && (
               <div>
-                <label className="block text-xs uppercase tracking-widest mb-1.5">
-                  E-mail de Teste
+                <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                  E-mail de teste
                 </label>
                 <input
                   type="email"
@@ -93,62 +104,67 @@ export function AdminCampaigns({ token, onCampaignSent, onNotify }: AdminCampaig
                   value={emailTeste}
                   onChange={(e) => setEmailTeste(e.target.value)}
                   placeholder="teste@lunatika.com.br"
-                  className="w-full bg-black border border-zinc-800 px-3 py-2.5 text-sm text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                  className="w-full min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3.5 py-2.5 text-sm text-[#F4F4F6] placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#FFD700]"
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-xs uppercase tracking-widest mb-1.5">
-                Conteúdo (Texto ou HTML)
+              <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                Conteúdo (texto ou HTML)
               </label>
               <textarea
                 required
                 rows={10}
                 value={conteudo}
                 onChange={(e) => setConteudo(e.target.value)}
-                placeholder="<p>Olá! Novas relíquias acabam de chegar na Lunátika Store...</p>"
-                className="w-full bg-black border border-zinc-800 px-3 py-2.5 text-sm font-mono text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                placeholder="<p>Olá! Novas relíquias acabam de sair da forja na Lunátika Store…</p>"
+                className="w-full bg-[#0A0A0D] border border-white/10 px-3.5 py-3 text-sm font-mono text-[#F4F4F6] placeholder:text-[#A1A1AA]/60 focus:outline-none focus:border-[#FFD700]"
               />
             </div>
 
             <button
               type="submit"
               disabled={sending}
-              className="w-full inline-flex items-center justify-center gap-2 bg-[#FFD700] text-black font-bold text-xs uppercase tracking-widest px-6 py-3 cursor-pointer hover:opacity-90 disabled:opacity-50"
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-bold text-xs uppercase tracking-[0.18em] px-6 py-3 cursor-pointer hover:bg-[#F5F5DC] transition-colors disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
               {sending
-                ? 'Disparando...'
+                ? 'Disparando campanha…'
                 : modo === 'todos'
-                  ? 'Disparar para Todos os Clientes'
-                  : 'Enviar E-mail de Teste'}
+                  ? 'Disparar para toda a base'
+                  : 'Enviar e-mail de teste'}
             </button>
           </form>
         </section>
 
         {/* Direita: Preview em Tempo Real */}
-        <section className="bg-[#0A0A0A] border border-zinc-800 p-6 flex flex-col">
-          <div className="flex items-center gap-2 mb-4 text-xs uppercase tracking-widest text-[#FFD700]">
-            <Eye className="w-4 h-4" />
-            Preview em Tempo Real (Template Lunátika)
+        <section className="bg-[#13131A] border border-white/10 p-6 flex flex-col">
+          <div className="flex items-center gap-2 mb-4 text-[11px] font-medium uppercase tracking-[0.18em] text-[#A1A1AA]">
+            <Eye className="w-4 h-4 text-[#FFD700]" />
+            Pré-visualização do e-mail
           </div>
 
-          <div className="flex-1 bg-black p-5 border border-zinc-800 overflow-y-auto">
-            <div className="max-w-lg mx-auto bg-[#0A0A0A] border border-[#D30000]">
-              <div className="p-6 text-center border-b-2 border-[#D30000] bg-black">
+          <div className="flex-1 bg-[#0A0A0D] p-5 border border-white/10 overflow-y-auto">
+            <div className="max-w-lg mx-auto bg-[#13131A] border border-white/15">
+              <div className="p-6 text-center border-b border-white/10 bg-[#0D0D13]">
+                <img
+                  src="/brand/lobo_branco.png"
+                  alt="Lunátika"
+                  className="w-9 h-9 mx-auto mb-2.5 opacity-90"
+                />
                 <p className="text-[10px] tracking-[0.35em] uppercase text-[#FFD700]">
                   LUNÁTIKA STORE
                 </p>
-                <h2 className="mt-2 text-lg font-bold tracking-wider text-[#F5F5DC]">
+                <h2 className="font-display mt-2 text-lg tracking-[0.06em] text-[#F4F4F6]">
                   {assunto.trim() || 'Título da sua campanha'}
                 </h2>
               </div>
 
-              <div className="p-6 text-sm leading-relaxed text-[#F5F5DC] space-y-5">
+              <div className="p-6 text-sm leading-relaxed text-[#F4F4F6]/90 space-y-5">
                 {conteudo.trim() ? (
                   <div
-                    className="prose prose-invert max-w-none text-sm text-[#F5F5DC]"
+                    className="prose prose-invert max-w-none text-sm text-[#F4F4F6]"
                     dangerouslySetInnerHTML={{
                       __html: conteudo
                         .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
@@ -156,19 +172,19 @@ export function AdminCampaigns({ token, onCampaignSent, onNotify }: AdminCampaig
                     }}
                   />
                 ) : (
-                  <p className="text-[#F5F5DC]/40 italic">
-                    O conteúdo digitado à esquerda aparecerá aqui em tempo real...
+                  <p className="text-[#A1A1AA] italic">
+                    O conteúdo digitado ao lado será renderizado aqui em tempo real…
                   </p>
                 )}
 
                 <div className="text-center pt-2">
-                  <span className="inline-block bg-[#FFD700] text-black text-xs font-bold uppercase tracking-widest px-6 py-3 border border-[#D30000]">
-                    VISITAR A LOJA
+                  <span className="inline-block bg-[#FFD700] text-[#0A0A0D] text-xs font-bold uppercase tracking-[0.18em] px-6 py-3">
+                    Visitar a loja
                   </span>
                 </div>
               </div>
 
-              <div className="p-4 text-center border-t border-[#D30000] bg-black text-[10px] text-[#F5F5DC]/60">
+              <div className="p-4 text-center border-t border-white/10 bg-[#0D0D13] text-[10px] text-[#A1A1AA]">
                 © Lunátika Store — Artefatos forjados sob a luz da lua.
               </div>
             </div>
@@ -178,41 +194,44 @@ export function AdminCampaigns({ token, onCampaignSent, onNotify }: AdminCampaig
 
       {/* Modal de Confirmação para Toda a Base */}
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#0A0A0A] border border-[#D30000] p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[#D30000]">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-[#13131A] border border-rose-500/45 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2 text-rose-400">
                 <AlertTriangle className="w-5 h-5" />
-                <h3 className="text-sm font-bold uppercase tracking-wider">Confirmar Disparo em Massa</h3>
+                <h3 className="font-display text-sm tracking-[0.08em] text-[#F4F4F6]">
+                  Confirmar disparo em massa
+                </h3>
               </div>
               <button
                 type="button"
+                aria-label="Fechar confirmação"
                 onClick={() => setConfirmOpen(false)}
-                className="text-[#F5F5DC]/60 hover:text-white cursor-pointer"
+                className="p-1 text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-sm text-[#F5F5DC]/80">
+            <p className="text-sm leading-relaxed text-[#A1A1AA]">
               Você está prestes a enviar a campanha{' '}
-              <strong className="text-[#FFD700]">"{assunto}"</strong> para{' '}
-              <strong>todos os clientes</strong> cadastrados em{' '}
-              <code className="text-[#FFD700]">perfis_lunatika</code>. Deseja continuar?
+              <strong className="text-[#F4F4F6]">“{assunto}”</strong> para todos os clientes
+              cadastrados em <code className="text-[#FFD700]">perfis_lunatika</code>. Deseja
+              prosseguir?
             </p>
             <div className="flex justify-end gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmOpen(false)}
-                className="px-4 py-2 text-xs uppercase tracking-widest border border-zinc-800 hover:border-zinc-600 cursor-pointer"
+                className="min-h-[40px] px-4 py-2 text-xs uppercase tracking-[0.14em] border border-white/10 bg-[#0A0A0D] text-[#F4F4F6] hover:border-white/25 cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
                 onClick={() => void executeDispatch()}
-                className="px-4 py-2 text-xs uppercase tracking-widest bg-[#D30000] text-white font-bold cursor-pointer"
+                className="min-h-[40px] px-4 py-2 text-xs uppercase tracking-[0.14em] bg-rose-700 hover:bg-rose-600 text-white font-bold cursor-pointer transition-colors"
               >
-                Confirmar Envio
+                Confirmar envio
               </button>
             </div>
           </div>

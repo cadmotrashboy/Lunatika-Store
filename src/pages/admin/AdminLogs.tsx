@@ -1,5 +1,13 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, Search, X, XCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Mail,
+  RefreshCw,
+  Search,
+  X,
+  XCircle,
+} from 'lucide-react';
 import type { EmailLogItem } from '../../services/mailApi';
 
 interface AdminLogsProps {
@@ -14,6 +22,12 @@ export function AdminLogs({ logs, loading, onRefresh }: AdminLogsProps) {
   const [search, setSearch] = useState('');
   const [selectedErrorLog, setSelectedErrorLog] = useState<EmailLogItem | null>(null);
 
+  const summary = useMemo(() => {
+    const enviados = logs.filter((l) => l.status === 'enviado').length;
+    const erros = logs.filter((l) => l.status === 'erro').length;
+    return { total: logs.length, enviados, erros };
+  }, [logs]);
+
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return logs.filter((log) => {
@@ -27,153 +41,223 @@ export function AdminLogs({ logs, loading, onRefresh }: AdminLogsProps) {
     });
   }, [logs, tipoFilter, statusFilter, search]);
 
+  const showSkeleton = loading && logs.length === 0;
+
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+    <div className="p-5 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      {/* Cabeçalho */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-6">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.25em] text-[#FFD700]">Auditoria</p>
-          <h1 className="text-2xl font-bold tracking-wide mt-1">Logs de Envio</h1>
+          <p className="font-sans text-[11px] uppercase tracking-[0.26em] text-[#FFD700]">
+            Auditoria SMTP
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl tracking-[0.06em] text-[#F4F4F6] mt-1">
+            Logs de Envio
+          </h1>
+          <p className="font-sans text-xs text-[#A1A1AA] mt-1">
+            Histórico de e-mails transacionais e campanhas disparados pela loja.
+          </p>
         </div>
         <button
           type="button"
           onClick={() => void onRefresh()}
           disabled={loading}
-          className="inline-flex items-center gap-2 border border-zinc-800 bg-[#0A0A0A] px-4 py-2 text-xs uppercase tracking-widest hover:border-[#FFD700] cursor-pointer disabled:opacity-50"
+          className="min-h-[42px] inline-flex items-center gap-2 border border-white/10 bg-[#13131A] px-4 py-2 text-xs font-medium uppercase tracking-[0.16em] text-[#F4F4F6] hover:border-[#FFD700]/60 hover:bg-[#1C1C26] transition-colors cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 text-[#FFD700] ${loading ? 'animate-spin' : ''}`} />
           Atualizar
         </button>
       </div>
 
+      {/* Resumo Compacto */}
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        <div className="bg-[#13131A] border border-white/10 px-4 py-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA]">
+            <span>Total</span>
+            <Mail className="w-3.5 h-3.5 text-[#A1A1AA]" />
+          </div>
+          <p className="tabular-nums text-lg sm:text-xl font-semibold text-[#F4F4F6]">
+            {summary.total}
+          </p>
+        </div>
+        <div className="bg-[#13131A] border border-white/10 px-4 py-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA]">
+            <span>Enviados</span>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          </div>
+          <p className="tabular-nums text-lg sm:text-xl font-semibold text-emerald-300">
+            {summary.enviados}
+          </p>
+        </div>
+        <div
+          className={`bg-[#13131A] border px-4 py-3.5 space-y-1 ${
+            summary.erros > 0 ? 'border-rose-500/40' : 'border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA]">
+            <span>Falhas</span>
+            <XCircle
+              className={`w-3.5 h-3.5 ${summary.erros > 0 ? 'text-rose-400' : 'text-[#A1A1AA]'}`}
+            />
+          </div>
+          <p
+            className={`tabular-nums text-lg sm:text-xl font-semibold ${
+              summary.erros > 0 ? 'text-rose-300' : 'text-[#F4F4F6]'
+            }`}
+          >
+            {summary.erros}
+          </p>
+        </div>
+      </div>
+
       {/* Filtros */}
-      <div className="bg-[#0A0A0A] border border-zinc-800 p-4 flex flex-wrap items-center gap-3">
+      <div className="bg-[#13131A] border border-white/10 p-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-[#F5F5DC]/50 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por destinatário ou assunto..."
-            className="w-full bg-black border border-zinc-800 pl-9 pr-3 py-2 text-xs text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+            placeholder="Buscar por destinatário ou assunto…"
+            className="w-full min-h-[42px] bg-[#0A0A0D] border border-white/10 pl-10 pr-3 py-2 text-xs text-[#F4F4F6] placeholder:text-[#A1A1AA]/70 focus:outline-none focus:border-[#FFD700]"
           />
         </div>
 
         <select
+          aria-label="Filtrar por tipo de e-mail"
           value={tipoFilter}
           onChange={(e) => setTipoFilter(e.target.value as 'all' | 'transacional' | 'marketing')}
-          className="bg-black border border-zinc-800 px-3 py-2 text-xs text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+          className="min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3 py-2 text-xs text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
         >
-          <option value="all">Todos os Tipos</option>
+          <option value="all">Todos os tipos</option>
           <option value="transacional">Transacional</option>
           <option value="marketing">Marketing</option>
         </select>
 
         <select
+          aria-label="Filtrar por status de envio"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as 'all' | 'enviado' | 'erro')}
-          className="bg-black border border-zinc-800 px-3 py-2 text-xs text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+          className="min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3 py-2 text-xs text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
         >
-          <option value="all">Todos os Status</option>
+          <option value="all">Todos os status</option>
           <option value="enviado">Enviado</option>
           <option value="erro">Erro</option>
         </select>
       </div>
 
       {/* Tabela */}
-      <div className="bg-[#0A0A0A] border border-zinc-800 overflow-x-auto">
-        <table className="w-full text-left border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-[#FFD700]">
-              <th className="py-3 px-4">Data / Hora</th>
-              <th className="py-3 px-4">Destinatário</th>
-              <th className="py-3 px-4">Assunto</th>
-              <th className="py-3 px-4">Tipo</th>
-              <th className="py-3 px-4">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-800">
-            {filteredLogs.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="py-10 text-center text-xs text-[#F5F5DC]/50">
-                  {loading ? 'Carregando logs...' : 'Nenhum registro encontrado com esses filtros.'}
-                </td>
+      <div className="bg-[#13131A] border border-white/10 overflow-x-auto">
+        {showSkeleton ? (
+          <div className="p-5 space-y-3">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="h-11 bg-[#1C1C26] animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-white/10 bg-[#181822] text-[11px] font-medium uppercase tracking-[0.14em] text-[#A1A1AA]">
+                <th className="py-3.5 px-4">Data / Hora</th>
+                <th className="py-3.5 px-4">Destinatário</th>
+                <th className="py-3.5 px-4">Assunto</th>
+                <th className="py-3.5 px-4">Tipo</th>
+                <th className="py-3.5 px-4">Status</th>
               </tr>
-            ) : (
-              filteredLogs.map((log) => {
-                const isError = log.status === 'erro';
-                return (
-                  <tr
-                    key={log.id}
-                    onClick={() => isError && setSelectedErrorLog(log)}
-                    className={`hover:bg-black/70 transition-colors ${
-                      isError ? 'cursor-pointer' : ''
-                    }`}
-                  >
-                    <td className="py-3 px-4 text-xs text-[#F5F5DC]/70 whitespace-nowrap">
-                      {log.enviado_em ? new Date(log.enviado_em).toLocaleString('pt-BR') : '-'}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-xs">{log.destinatario}</td>
-                    <td className="py-3 px-4">{log.assunto}</td>
-                    <td className="py-3 px-4">
-                      <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 border border-zinc-700 text-[#F5F5DC]/80">
-                        {log.tipo}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      {log.status === 'enviado' ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400 text-xs font-semibold">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          enviado
+            </thead>
+            <tbody className="divide-y divide-white/8">
+              {filteredLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-12 px-4 text-center">
+                    <p className="text-sm text-[#F4F4F6]">Nenhum log encontrado</p>
+                    <p className="text-xs text-[#A1A1AA] mt-1">
+                      Ajuste os filtros ou aguarde novos disparos automáticos ou manuais.
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                filteredLogs.map((log) => {
+                  const isError = log.status === 'erro';
+                  return (
+                    <tr
+                      key={log.id}
+                      onClick={() => isError && setSelectedErrorLog(log)}
+                      className={`hover:bg-[#1C1C26]/70 transition-colors ${
+                        isError ? 'cursor-pointer' : ''
+                      }`}
+                    >
+                      <td className="py-3.5 px-4 tabular-nums text-xs text-[#A1A1AA] whitespace-nowrap">
+                        {log.enviado_em ? new Date(log.enviado_em).toLocaleString('pt-BR') : '—'}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-xs text-[#F4F4F6]">
+                        {log.destinatario}
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-[#F4F4F6]/90">{log.assunto}</td>
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center px-2 py-0.5 text-[11px] border border-white/10 bg-[#0A0A0D] text-[#A1A1AA]">
+                          {log.tipo === 'transacional' ? 'Transacional' : 'Marketing'}
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[#D30000] text-xs font-semibold underline decoration-dotted">
-                          <XCircle className="w-3.5 h-3.5" />
-                          erro (ver detalhe)
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {log.status === 'enviado' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium border bg-emerald-950/50 border-emerald-500/30 text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Enviado
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium border bg-rose-950/60 border-rose-500/35 text-rose-300 underline decoration-dotted">
+                            <XCircle className="w-3.5 h-3.5" />
+                            Erro (ver detalhe)
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* Modal de Diagnóstico de Erro */}
       {selectedErrorLog && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="max-w-lg w-full bg-[#0A0A0A] border border-[#D30000] p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <div className="flex items-center gap-2 text-[#D30000]">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-lg w-full bg-[#13131A] border border-rose-500/45 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2 text-rose-400">
                 <AlertCircle className="w-5 h-5" />
-                <h3 className="text-sm font-bold uppercase tracking-wider">Diagnóstico do Erro</h3>
+                <h3 className="font-display text-sm tracking-[0.08em] text-[#F4F4F6]">
+                  Diagnóstico do Erro
+                </h3>
               </div>
               <button
                 type="button"
+                aria-label="Fechar diagnóstico"
                 onClick={() => setSelectedErrorLog(null)}
-                className="text-[#F5F5DC]/60 hover:text-white cursor-pointer"
+                className="p-1 text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="text-xs space-y-1.5 text-[#F5F5DC]/80">
+            <div className="text-xs space-y-1.5 text-[#A1A1AA]">
               <p>
-                <strong>Destinatário:</strong> {selectedErrorLog.destinatario}
+                <strong className="text-[#F4F4F6]">Destinatário:</strong>{' '}
+                {selectedErrorLog.destinatario}
               </p>
               <p>
-                <strong>Assunto:</strong> {selectedErrorLog.assunto}
+                <strong className="text-[#F4F4F6]">Assunto:</strong> {selectedErrorLog.assunto}
               </p>
-              <p>
-                <strong>Data:</strong>{' '}
+              <p className="tabular-nums">
+                <strong className="text-[#F4F4F6]">Data:</strong>{' '}
                 {selectedErrorLog.enviado_em
                   ? new Date(selectedErrorLog.enviado_em).toLocaleString('pt-BR')
-                  : '-'}
+                  : '—'}
               </p>
             </div>
 
-            <div className="bg-black border border-[#D30000]/60 p-4 font-mono text-xs text-[#FF6B6B] whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+            <div className="bg-[#0A0A0D] border border-rose-500/35 p-4 font-mono text-xs text-rose-300 whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
               {selectedErrorLog.erro_detalhe || 'Nenhum detalhe técnico retornado pelo servidor.'}
             </div>
 
@@ -181,7 +265,7 @@ export function AdminLogs({ logs, loading, onRefresh }: AdminLogsProps) {
               <button
                 type="button"
                 onClick={() => setSelectedErrorLog(null)}
-                className="px-4 py-2 text-xs uppercase tracking-widest bg-[#FFD700] text-black font-bold cursor-pointer"
+                className="min-h-[40px] px-5 py-2 text-xs uppercase tracking-[0.16em] bg-[#FFD700] text-[#0A0A0D] font-bold hover:bg-[#F5F5DC] transition-colors cursor-pointer"
               >
                 Fechar
               </button>

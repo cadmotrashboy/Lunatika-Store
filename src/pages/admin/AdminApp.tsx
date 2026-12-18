@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import {
   checkBackendHealth,
+  fetchAdminPedidos,
   fetchEmailLogs,
   fetchInbox,
   type BackendHealth,
   type EmailLogItem,
   type InboxItem,
+  type PedidoAdmin,
 } from '../../services/mailApi';
 import { AdminCampaigns } from './AdminCampaigns';
 import { AdminDashboard } from './AdminDashboard';
@@ -30,9 +33,11 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
   );
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [logs, setLogs] = useState<EmailLogItem[]>([]);
+  const [pedidos, setPedidos] = useState<PedidoAdmin[]>([]);
   const [health, setHealth] = useState<BackendHealth>({ online: false, latencyMs: null });
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [loadingPedidos, setLoadingPedidos] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const notify = useCallback((type: 'ok' | 'err', text: string) => {
@@ -78,7 +83,7 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
       const items = await fetchInbox(token, 30);
       setInbox(items);
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'Erro ao sincronizar inbox.');
+      notify('err', err instanceof Error ? err.message : 'Erro ao sincronizar caixa de entrada.');
     } finally {
       setLoadingInbox(false);
     }
@@ -96,15 +101,37 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
     }
   }, [token, notify]);
 
+  const loadPedidos = useCallback(async () => {
+    setLoadingPedidos(true);
+    try {
+      const items = await fetchAdminPedidos(token);
+      setPedidos(items);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Erro ao carregar pedidos.');
+    } finally {
+      setLoadingPedidos(false);
+    }
+  }, [token, notify]);
+
   const loadAll = useCallback(async () => {
-    await Promise.all([loadHealth(), loadInbox(), loadLogs()]);
-  }, [loadHealth, loadInbox, loadLogs]);
+    await Promise.all([loadHealth(), loadPedidos(), loadInbox(), loadLogs()]);
+  }, [loadHealth, loadPedidos, loadInbox, loadLogs]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const unreadCount = inbox.filter((m) => !m.lido).length;
+  const unreadCount = useMemo(() => inbox.filter((m) => !m.lido).length, [inbox]);
+  const pendingOrdersCount = useMemo(
+    () =>
+      pedidos.filter(
+        (p) =>
+          p.status_pedido === 'aguardando_pagamento' ||
+          p.status_pedido === 'pago' ||
+          p.status_pedido === 'em_producao'
+      ).length,
+    [pedidos]
+  );
 
   return (
     <AdminLayout
@@ -112,34 +139,60 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
       onNavigate={navigate}
       userEmail={userEmail}
       unreadCount={unreadCount}
+      pendingOrdersCount={pendingOrdersCount}
       health={health}
       onSignOut={onSignOut}
     >
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 border text-xs uppercase tracking-wider shadow-lg ${
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 max-w-md flex items-start gap-3 px-4 py-3.5 border shadow-2xl backdrop-blur-md transition-all duration-200 ${
             toast.type === 'ok'
-              ? 'bg-[#0A0A0A] border-[#FFD700] text-[#FFD700]'
-              : 'bg-[#0A0A0A] border-[#D30000] text-[#FF6B6B]'
+              ? 'bg-[#13131A]/95 border-emerald-500/40 text-[#F4F4F6]'
+              : 'bg-[#13131A]/95 border-rose-500/50 text-[#F4F4F6]'
           }`}
         >
-          {toast.text}
+          {toast.type === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          )}
+          <p className="text-xs leading-relaxed flex-1">{toast.text}</p>
+          <button
+            type="button"
+            aria-label="Fechar notificação"
+            onClick={() => setToast(null)}
+            className="text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
       {route === '/admin' && (
         <AdminDashboard
+          pedidos={pedidos}
           inbox={inbox}
           logs={logs}
           health={health}
-          loading={loadingInbox || loadingLogs}
+          loading={loadingPedidos || loadingInbox || loadingLogs}
           onRefresh={() => void loadAll()}
           onNavigate={navigate}
         />
       )}
 
       {route === '/admin/pedidos' && (
-        <AdminOrders token={token} onNotify={notify} />
+        <AdminOrders
+          token={token}
+          pedidos={pedidos}
+          loading={loadingPedidos}
+          onRefresh={loadPedidos}
+          onPedidoUpdated={(updated) =>
+            setPedidos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+          }
+          onNotify={notify}
+        />
       )}
 
       {route === '/admin/mail' && (

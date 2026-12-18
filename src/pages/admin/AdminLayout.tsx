@@ -25,17 +25,23 @@ interface AdminLayoutProps {
   onNavigate: (route: AdminRoute) => void;
   userEmail: string;
   unreadCount: number;
+  pendingOrdersCount: number;
   health: BackendHealth;
   onSignOut: () => Promise<void>;
   children: ReactNode;
 }
 
-const NAV_ITEMS: Array<{ route: AdminRoute; label: string; icon: typeof LayoutDashboard }> = [
-  { route: '/admin', label: 'Visão Geral', icon: LayoutDashboard },
-  { route: '/admin/pedidos', label: 'Pedidos', icon: Package },
-  { route: '/admin/mail', label: 'Webmail', icon: Mail },
-  { route: '/admin/campanhas', label: 'Campanhas', icon: Megaphone },
-  { route: '/admin/logs', label: 'Logs de Envio', icon: FileText },
+const NAV_ITEMS: Array<{
+  route: AdminRoute;
+  label: string;
+  hint: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { route: '/admin', label: 'Visão Geral', hint: 'Resumo operacional', icon: LayoutDashboard },
+  { route: '/admin/pedidos', label: 'Pedidos & NF-e', hint: 'Vendas e etiquetas', icon: Package },
+  { route: '/admin/mail', label: 'Webmail', hint: 'Caixa da loja', icon: Mail },
+  { route: '/admin/campanhas', label: 'Campanhas', hint: 'Disparos em massa', icon: Megaphone },
+  { route: '/admin/logs', label: 'Logs de Envio', hint: 'Auditoria SMTP', icon: FileText },
 ];
 
 export function AdminLayout({
@@ -43,6 +49,7 @@ export function AdminLayout({
   onNavigate,
   userEmail,
   unreadCount,
+  pendingOrdersCount,
   health,
   onSignOut,
   children,
@@ -55,41 +62,89 @@ export function AdminLayout({
   };
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#0A0A0A] border-r border-zinc-800 w-64">
-      <div className="h-14 px-5 flex items-center justify-between border-b border-zinc-800">
-        <span className="text-xs font-bold tracking-[0.22em] text-[#FFD700] uppercase">
-          LUNÁTIKA // ADMIN
-        </span>
+    <div className="flex flex-col h-full bg-[#111118] border-r border-white/10 w-68 select-none">
+      {/* Marca Editorial */}
+      <div className="h-16 px-5 flex items-center justify-between border-b border-white/10">
+        <button
+          type="button"
+          onClick={() => handleNavClick('/admin')}
+          className="flex items-center gap-3 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FFD700]"
+        >
+          <img
+            src="/brand/lobo_branco.png"
+            alt="Lunátika"
+            className="w-7 h-7 object-contain opacity-95"
+          />
+          <div>
+            <p className="font-display text-sm font-semibold tracking-[0.2em] text-[#F4F4F6] leading-none">
+              LUNÁTIKA
+            </p>
+            <p className="font-sans text-[10px] uppercase tracking-[0.22em] text-[#A1A1AA] mt-1">
+              Operação & Admin
+            </p>
+          </div>
+        </button>
+
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="md:hidden text-[#F5F5DC]/70 hover:text-white cursor-pointer"
+          aria-label="Fechar menu lateral"
+          className="md:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      <nav className="flex-1 p-3 space-y-1">
+      {/* Navegação */}
+      <nav aria-label="Menu administrativo" className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <p className="px-3 pt-2 pb-1.5 font-sans text-[10px] font-medium uppercase tracking-[0.22em] text-[#A1A1AA]/70">
+          Gestão da Loja
+        </p>
         {NAV_ITEMS.map(({ route, label, icon: Icon }) => {
           const active = currentRoute === route;
+          const badgeValue =
+            route === '/admin/mail'
+              ? unreadCount
+              : route === '/admin/pedidos'
+                ? pendingOrdersCount
+                : 0;
+
           return (
             <button
               key={route}
               type="button"
               onClick={() => handleNavClick(route)}
-              className={`w-full flex items-center justify-between px-3.5 py-2.5 text-xs uppercase tracking-widest border transition-colors cursor-pointer ${
+              aria-current={active ? 'page' : undefined}
+              className={`group relative w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 font-sans text-[13px] transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FFD700] ${
                 active
-                  ? 'bg-[#FFD700] text-black border-[#FFD700] font-bold'
-                  : 'bg-transparent text-[#F5F5DC]/80 border-transparent hover:border-zinc-800 hover:bg-black'
+                  ? 'bg-[#1C1C26] text-[#F4F4F6] font-semibold border border-white/12'
+                  : 'text-[#A1A1AA] border border-transparent hover:bg-[#1C1C26]/55 hover:text-[#F4F4F6]'
               }`}
             >
-              <span className="inline-flex items-center gap-2.5">
-                <Icon className="w-4 h-4" />
-                {label}
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-1.5 bottom-1.5 w-[3px] bg-[#FFD700]"
+                />
+              )}
+              <span className="inline-flex items-center gap-3">
+                <Icon
+                  className={`w-4 h-4 transition-colors ${
+                    active ? 'text-[#FFD700]' : 'text-[#A1A1AA] group-hover:text-[#F4F4F6]'
+                  }`}
+                />
+                <span>{label}</span>
               </span>
-              {route === '/admin/mail' && unreadCount > 0 && (
-                <span className="bg-[#D30000] text-white text-[10px] font-bold px-1.5 py-0.5">
-                  {unreadCount}
+
+              {badgeValue > 0 && (
+                <span
+                  className={`tabular-nums text-[11px] font-semibold px-2 py-0.5 border ${
+                    route === '/admin/mail'
+                      ? 'bg-rose-950/70 border-rose-500/40 text-rose-200'
+                      : 'bg-[#FFD700]/12 border-[#FFD700]/30 text-[#FFD700]'
+                  }`}
+                >
+                  {badgeValue}
                 </span>
               )}
             </button>
@@ -97,48 +152,51 @@ export function AdminLayout({
         })}
       </nav>
 
-      <div className="p-4 border-t border-zinc-800 space-y-3 bg-black/50">
-        <div className="space-y-1">
-          <p className="text-[10px] uppercase tracking-widest text-[#F5F5DC]/50">Admin Logado</p>
-          <p className="text-xs font-mono text-[#F5F5DC] truncate" title={userEmail}>
-            {userEmail}
-          </p>
-        </div>
-
-        <div className="flex items-center justify-between text-[11px] border border-zinc-800 bg-black px-2.5 py-1.5">
-          <span className="inline-flex items-center gap-1.5 text-[#F5F5DC]/70">
+      {/* Rodapé Operacional */}
+      <div className="p-4 border-t border-white/10 space-y-3 bg-[#0C0C12]">
+        <div className="flex items-center justify-between text-xs border border-white/10 bg-[#13131A] px-3 py-2">
+          <span className="inline-flex items-center gap-2 text-[#A1A1AA]">
             <Activity className="w-3.5 h-3.5" />
-            Backend
+            <span>API Backend</span>
           </span>
           <span
-            className={`inline-flex items-center gap-1.5 font-semibold ${
-              health.online ? 'text-[#FFD700]' : 'text-[#D30000]'
+            className={`tabular-nums inline-flex items-center gap-1.5 text-[11px] font-medium ${
+              health.online ? 'text-emerald-400' : 'text-rose-400'
             }`}
           >
             <span
-              className={`w-2 h-2 inline-block ${
-                health.online ? 'bg-[#FFD700]' : 'bg-[#D30000]'
+              className={`w-2 h-2 rounded-full ${
+                health.online ? 'bg-emerald-400' : 'bg-rose-500'
               }`}
             />
-            {health.online ? `Online${health.latencyMs !== null ? ` (${health.latencyMs}ms)` : ''}` : 'Offline'}
+            {health.online
+              ? `Online${health.latencyMs !== null ? ` · ${health.latencyMs}ms` : ''}`
+              : 'Offline'}
           </span>
+        </div>
+
+        <div className="px-0.5 space-y-0.5">
+          <p className="text-[10px] uppercase tracking-[0.2em] text-[#A1A1AA]/75">Operador</p>
+          <p className="text-xs text-[#F4F4F6] truncate" title={userEmail}>
+            {userEmail}
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2 pt-1">
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="inline-flex items-center justify-center gap-1.5 border border-[#D30000] text-[#D30000] hover:bg-[#D30000] hover:text-white text-[11px] uppercase tracking-wider py-2 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 border border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-900/50 hover:text-white text-[11px] font-medium uppercase tracking-[0.14em] transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-400"
           >
             <LogOut className="w-3.5 h-3.5" />
             Sair
           </button>
           <a
             href="/"
-            className="inline-flex items-center justify-center gap-1.5 border border-zinc-800 text-[#F5F5DC] hover:border-[#FFD700] text-[11px] uppercase tracking-wider py-2"
+            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 border border-white/10 bg-[#13131A] text-[#F4F4F6] hover:border-white/25 hover:bg-[#1C1C26] text-[11px] font-medium uppercase tracking-[0.14em] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#FFD700]"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Loja
+            Vitrine
           </a>
         </div>
       </div>
@@ -146,39 +204,44 @@ export function AdminLayout({
   );
 
   return (
-    <div className="min-h-screen bg-black text-[#F5F5DC] flex">
-      {/* Sidebar Desktop */}
-      <aside className="hidden md:block shrink-0">{sidebarContent}</aside>
+    <div className="min-h-screen bg-[#0A0A0D] text-[#F4F4F6] font-sans flex">
+      {/* Sidebar Desktop Fixa */}
+      <aside className="hidden md:block shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
 
-      {/* Sidebar Mobile Drawer */}
+      {/* Drawer Mobile */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
-          <div className="relative z-10">{sidebarContent}</div>
+          <div className="relative z-10 h-full shadow-2xl">{sidebarContent}</div>
           <button
             type="button"
             aria-label="Fechar menu"
             onClick={() => setMobileOpen(false)}
-            className="flex-1 bg-black/75 cursor-pointer"
+            className="flex-1 bg-black/75 backdrop-blur-xs cursor-pointer"
           />
         </div>
       )}
 
-      {/* Área Principal */}
+      {/* Conteúdo Principal */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="md:hidden h-14 bg-[#0A0A0A] border-b border-zinc-800 px-4 flex items-center justify-between">
+        <header className="md:hidden h-14 bg-[#111118] border-b border-white/10 px-4 flex items-center justify-between sticky top-0 z-30">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="text-[#F5F5DC] hover:text-[#FFD700] cursor-pointer"
+            aria-label="Abrir menu de navegação"
+            className="min-w-[44px] min-h-[44px] -ml-2 inline-flex items-center justify-center text-[#F4F4F6] hover:text-[#FFD700] cursor-pointer"
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="text-xs font-bold tracking-[0.22em] text-[#FFD700] uppercase">
-            LUNÁTIKA // ADMIN
-          </span>
+          <div className="flex items-center gap-2">
+            <img src="/brand/lobo_branco.png" alt="Lunátika" className="w-5 h-5" />
+            <span className="font-display text-xs font-semibold tracking-[0.2em] text-[#F4F4F6]">
+              LUNÁTIKA
+            </span>
+          </div>
           <span
-            className={`w-2.5 h-2.5 inline-block ${
-              health.online ? 'bg-[#FFD700]' : 'bg-[#D30000]'
+            title={health.online ? 'Backend online' : 'Backend offline'}
+            className={`w-2.5 h-2.5 rounded-full ${
+              health.online ? 'bg-emerald-400' : 'bg-rose-500'
             }`}
           />
         </header>

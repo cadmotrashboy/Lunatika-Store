@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, LogIn, RefreshCw, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, LogIn, ShieldAlert } from 'lucide-react';
 import { checkIsAdminUser, isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { AuthModal } from '../../components/AuthModal';
 
@@ -80,32 +80,51 @@ export function AdminGuard({ children }: AdminGuardProps) {
 
   if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-black text-[#F5F5DC] flex flex-col items-center justify-center gap-3 p-6">
-        <RefreshCw className="w-6 h-6 text-[#FFD700] animate-spin" />
-        <p className="text-xs uppercase tracking-[0.25em]">Carregando santuário...</p>
+      <div className="min-h-screen bg-[#0A0A0D] text-[#F4F4F6] flex items-center justify-center p-6">
+        <div className="w-full max-w-sm bg-[#13131A] border border-white/10 p-8 text-center space-y-5">
+          <img
+            src="/brand/lobo_branco.png"
+            alt="Lunátika"
+            className="w-10 h-10 mx-auto opacity-85 animate-pulse"
+          />
+          <div className="space-y-2.5">
+            <div className="h-3 w-36 mx-auto bg-[#1C1C26] animate-pulse" />
+            <div className="h-2.5 w-48 mx-auto bg-[#1C1C26]/70 animate-pulse" />
+          </div>
+          <p className="font-sans text-[11px] uppercase tracking-[0.25em] text-[#A1A1AA]">
+            Verificando credenciais do santuário…
+          </p>
+        </div>
       </div>
     );
   }
 
   if (!isSupabaseConfigured || !supabase) {
     return (
-      <div className="min-h-screen bg-black text-[#F5F5DC] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#0A0A0A] border border-[#D30000] p-8 text-center space-y-4">
-          <ShieldAlert className="w-10 h-10 text-[#D30000] mx-auto" />
-          <h1 className="text-lg font-bold uppercase tracking-wider text-[#FFD700]">
-            Supabase Não Configurado
-          </h1>
-          <p className="text-sm text-[#F5F5DC]/80">
-            Configure <code className="text-[#FFD700]">VITE_SUPABASE_URL</code> e{' '}
-            <code className="text-[#FFD700]">VITE_SUPABASE_ANON_KEY</code> no arquivo{' '}
-            <code className="text-[#FFD700]">.env</code> local para autenticar no painel.
-          </p>
+      <div className="min-h-screen bg-[#0A0A0D] text-[#F4F4F6] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#13131A] border border-white/10 p-8 text-center space-y-5">
+          <div className="w-12 h-12 mx-auto flex items-center justify-center bg-rose-950/50 border border-rose-500/30">
+            <ShieldAlert className="w-6 h-6 text-rose-400" />
+          </div>
+          <div className="space-y-2">
+            <p className="font-sans text-[11px] uppercase tracking-[0.25em] text-[#A1A1AA]">
+              Configuração pendente
+            </p>
+            <h1 className="font-display text-xl tracking-[0.08em] text-[#F4F4F6]">
+              Supabase não configurado
+            </h1>
+            <p className="font-sans text-sm leading-relaxed text-[#A1A1AA]">
+              Defina <code className="text-[#FFD700] bg-[#1C1C26] px-1.5 py-0.5">VITE_SUPABASE_URL</code> e{' '}
+              <code className="text-[#FFD700] bg-[#1C1C26] px-1.5 py-0.5">VITE_SUPABASE_ANON_KEY</code> no
+              arquivo <code className="text-[#F4F4F6]">.env</code> para autenticar no painel.
+            </p>
+          </div>
           <a
             href="/"
-            className="inline-flex items-center gap-2 bg-[#FFD700] text-black font-bold text-xs uppercase tracking-widest px-5 py-3"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-sans font-bold text-xs uppercase tracking-[0.18em] px-6 py-3 transition-colors duration-200 hover:bg-[#F5F5DC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD700]"
           >
             <ArrowLeft className="w-4 h-4" />
-            Voltar à Loja
+            Voltar à vitrine
           </a>
         </div>
       </div>
@@ -114,24 +133,36 @@ export function AdminGuard({ children }: AdminGuardProps) {
 
   if (!token || !userEmail || !isAdmin) {
     return (
-      <div className="min-h-screen bg-black text-[#F5F5DC] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#0A0A0A] border border-[#D30000] p-8 text-center space-y-5">
-          <ShieldAlert className="w-10 h-10 text-[#D30000] mx-auto" />
-          <h1 className="text-lg font-bold uppercase tracking-wider">Acesso Restrito</h1>
-          <p className="text-sm text-[#F5F5DC]/80">
-            {token ? (
-              <>
-                A conta <code className="text-[#FFD700]">{userEmail}</code> não possui permissão
-                administrativa. Entre com uma conta autorizada da Lunátika Store.
-              </>
-            ) : (
-              <>
-                Faça login com sua conta administrativa para acessar o painel{' '}
-                <code className="text-[#FFD700]">LUNÁTIKA // ADMIN</code>.
-              </>
-            )}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
+      <div className="min-h-screen bg-[#0A0A0D] text-[#F4F4F6] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#13131A] border border-white/10 p-8 text-center space-y-6">
+          <img
+            src="/brand/lobo_branco.png"
+            alt="Lunátika"
+            className="w-11 h-11 mx-auto opacity-90"
+          />
+          <div className="space-y-2">
+            <p className="font-sans text-[11px] uppercase tracking-[0.28em] text-[#FFD700]">
+              Lunátika • Área Administrativa
+            </p>
+            <h1 className="font-display text-2xl tracking-[0.08em] text-[#F4F4F6]">
+              Acesso Restrito
+            </h1>
+            <p className="font-sans text-sm leading-relaxed text-[#A1A1AA]">
+              {token ? (
+                <>
+                  A conta <code className="text-[#F4F4F6] bg-[#1C1C26] px-1.5 py-0.5">{userEmail}</code> não
+                  possui permissão administrativa. Troque para uma conta autorizada da equipe.
+                </>
+              ) : (
+                <>
+                  Autentique-se com sua conta administrativa para gerenciar pedidos, etiquetas,
+                  webmail e campanhas da Lunátika Store.
+                </>
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
             <button
               type="button"
               onClick={async () => {
@@ -140,17 +171,17 @@ export function AdminGuard({ children }: AdminGuardProps) {
                 }
                 setAuthModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 bg-[#FFD700] text-black font-bold text-xs uppercase tracking-widest px-5 py-3 cursor-pointer"
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-sans font-bold text-xs uppercase tracking-[0.18em] px-6 py-3 transition-colors duration-200 hover:bg-[#F5F5DC] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD700]"
             >
               <LogIn className="w-4 h-4" />
-              {token ? 'Trocar Conta' : 'Fazer Login'}
+              {token ? 'Trocar conta' : 'Entrar no painel'}
             </button>
             <a
               href="/"
-              className="inline-flex items-center gap-2 border border-zinc-800 text-[#F5F5DC] text-xs uppercase tracking-widest px-5 py-3 hover:border-[#FFD700]"
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 border border-white/10 bg-[#1C1C26]/60 text-[#F4F4F6] font-sans text-xs uppercase tracking-[0.16em] px-5 py-3 transition-colors duration-200 hover:border-white/25 hover:bg-[#1C1C26] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD700]"
             >
               <ArrowLeft className="w-4 h-4" />
-              Voltar à Loja
+              Voltar à loja
             </a>
           </div>
         </div>

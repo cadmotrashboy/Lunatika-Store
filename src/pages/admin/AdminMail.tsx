@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { PenSquare, RefreshCw, Reply, Search, Send, Trash2, X } from 'lucide-react';
+import { Inbox, PenSquare, RefreshCw, Reply, Search, Send, Trash2, X } from 'lucide-react';
 import {
   deleteMessage,
   fetchMessage,
@@ -56,6 +56,8 @@ export function AdminMail({
   const [useTemplate, setUseTemplate] = useState(true);
   const [inReplyTo, setInReplyTo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+
+  const unreadCount = useMemo(() => inbox.filter((m) => !m.lido).length, [inbox]);
 
   const filteredInbox = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -140,151 +142,207 @@ export function AdminMail({
     }
   };
 
+  const showSkeleton = loadingInbox && inbox.length === 0;
+
   return (
-    <div className="h-[calc(100vh-3.5rem)] md:h-screen flex flex-col bg-black">
-      {/* Barra de Controles */}
-      <div className="p-4 border-b border-zinc-800 bg-[#0A0A0A] flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={handleOpenCompose}
-          className="inline-flex items-center gap-2 bg-[#FFD700] text-black font-bold text-xs uppercase tracking-widest px-4 py-2.5 cursor-pointer hover:opacity-90"
-        >
-          <PenSquare className="w-4 h-4" />
-          Escrever
-        </button>
-
-        <div className="inline-flex border border-zinc-800 bg-black">
-          <button
-            type="button"
-            onClick={() => setFilterMode('all')}
-            className={`px-3 py-2 text-xs uppercase tracking-wider cursor-pointer ${
-              filterMode === 'all' ? 'bg-[#FFD700] text-black font-bold' : 'text-[#F5F5DC]/70'
-            }`}
-          >
-            Todos
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('unread')}
-            className={`px-3 py-2 text-xs uppercase tracking-wider cursor-pointer ${
-              filterMode === 'unread' ? 'bg-[#D30000] text-white font-bold' : 'text-[#F5F5DC]/70'
-            }`}
-          >
-            Não lidos
-          </button>
+    <div className="h-[calc(100vh-3.5rem)] md:h-screen flex flex-col bg-[#0A0A0D]">
+      {/* Cabeçalho + Barra de Controles */}
+      <div className="px-5 py-4 border-b border-white/10 bg-[#13131A] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.24em] text-[#FFD700]">
+              marketing@lunatika.com.br
+            </p>
+            <h1 className="font-display text-xl tracking-[0.06em] text-[#F4F4F6]">Webmail</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void onSyncInbox()}
+              disabled={loadingInbox}
+              className="min-h-[40px] inline-flex items-center gap-2 border border-white/10 bg-[#0A0A0D] px-3.5 py-2 text-xs font-medium uppercase tracking-[0.14em] text-[#F4F4F6] hover:border-white/25 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#FFD700] ${loadingInbox ? 'animate-spin' : ''}`} />
+              Sincronizar
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenCompose}
+              className="min-h-[40px] inline-flex items-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-bold text-xs uppercase tracking-[0.16em] px-4 py-2 hover:bg-[#F5F5DC] transition-colors cursor-pointer"
+            >
+              <PenSquare className="w-4 h-4" />
+              Escrever
+            </button>
+          </div>
         </div>
 
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-[#F5F5DC]/50 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por assunto ou remetente..."
-            className="w-full bg-black border border-zinc-800 pl-9 pr-3 py-2 text-xs text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
-          />
-        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex border border-white/10 bg-[#0A0A0D]">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer tabular-nums ${
+                filterMode === 'all'
+                  ? 'bg-[#1C1C26] text-[#F4F4F6] border-r border-white/10'
+                  : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+              }`}
+            >
+              Todos ({inbox.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('unread')}
+              className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer tabular-nums ${
+                filterMode === 'unread'
+                  ? 'bg-rose-950/70 text-rose-200'
+                  : 'text-[#A1A1AA] hover:text-[#F4F4F6]'
+              }`}
+            >
+              Não lidos ({unreadCount})
+            </button>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => void onSyncInbox()}
-          disabled={loadingInbox}
-          className="inline-flex items-center gap-2 border border-zinc-800 bg-black px-3.5 py-2 text-xs uppercase tracking-widest hover:border-[#FFD700] cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loadingInbox ? 'animate-spin' : ''}`} />
-          Sync
-        </button>
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por assunto, remetente ou trecho…"
+              className="w-full min-h-[38px] bg-[#0A0A0D] border border-white/10 pl-10 pr-3 py-2 text-xs text-[#F4F4F6] placeholder:text-[#A1A1AA]/70 focus:outline-none focus:border-[#FFD700]"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Lista + Leitor */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
         {/* Lista de Mensagens */}
-        <section className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-zinc-800 overflow-y-auto divide-y divide-zinc-800">
-          {filteredInbox.length === 0 ? (
-            <p className="p-8 text-xs text-center text-[#F5F5DC]/50">
-              {loadingInbox ? 'Sincronizando caixa de entrada...' : 'Nenhuma mensagem encontrada.'}
-            </p>
+        <section className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-white/10 overflow-y-auto divide-y divide-white/8 bg-[#0E0E14]">
+          {showSkeleton ? (
+            <div className="p-4 space-y-3">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="h-16 bg-[#1C1C26] animate-pulse" />
+              ))}
+            </div>
+          ) : filteredInbox.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <Inbox className="w-7 h-7 text-[#A1A1AA]/50 mx-auto" />
+              <p className="text-sm text-[#F4F4F6]">Nenhuma mensagem encontrada</p>
+              <p className="text-xs text-[#A1A1AA]">
+                {filterMode === 'unread'
+                  ? 'Todos os e-mails da caixa já foram lidos.'
+                  : 'Tente outro termo de busca ou sincronize a caixa IMAP.'}
+              </p>
+            </div>
           ) : (
-            filteredInbox.map((item) => (
-              <button
-                key={item.uid}
-                type="button"
-                onClick={() => void handleOpenMessage(item)}
-                className={`w-full text-left p-4 hover:bg-[#0A0A0A] transition-colors cursor-pointer ${
-                  selectedUid === item.uid ? 'bg-[#0A0A0A] border-l-2 border-l-[#FFD700]' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-xs font-semibold truncate flex items-center gap-2">
-                    {!item.lido && <span className="w-2 h-2 bg-[#D30000] inline-block shrink-0" />}
-                    {item.remetente}
-                  </span>
-                </div>
-                <p
-                  className={`text-sm truncate ${
-                    !item.lido ? 'font-bold text-[#FFD700]' : 'text-[#F5F5DC]'
+            filteredInbox.map((item) => {
+              const isSelected = selectedUid === item.uid;
+              return (
+                <button
+                  key={item.uid}
+                  type="button"
+                  onClick={() => void handleOpenMessage(item)}
+                  className={`relative w-full text-left px-5 py-4 transition-colors duration-150 cursor-pointer ${
+                    isSelected ? 'bg-[#1C1C26]' : 'hover:bg-[#15151E]'
                   }`}
                 >
-                  {item.assunto}
-                </p>
-                <p className="text-xs text-[#F5F5DC]/55 truncate mt-1">{item.resumo}</p>
-                <p className="text-[10px] text-[#F5F5DC]/40 mt-1">{item.data}</p>
-              </button>
-            ))
+                  {isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-0 bottom-0 w-[3px] bg-[#FFD700]"
+                    />
+                  )}
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-xs font-medium text-[#F4F4F6] truncate flex items-center gap-2">
+                      {!item.lido && (
+                        <span
+                          aria-label="Não lido"
+                          className="w-2 h-2 rounded-full bg-rose-500 inline-block shrink-0"
+                        />
+                      )}
+                      {item.remetente}
+                    </span>
+                  </div>
+                  <p
+                    className={`text-sm truncate ${
+                      !item.lido ? 'font-semibold text-[#FFD700]' : 'text-[#F4F4F6]/90'
+                    }`}
+                  >
+                    {item.assunto}
+                  </p>
+                  <p className="text-xs text-[#A1A1AA] truncate mt-1">{item.resumo}</p>
+                  <p className="tabular-nums text-[10px] text-[#A1A1AA]/70 mt-1.5">{item.data}</p>
+                </button>
+              );
+            })
           )}
         </section>
 
         {/* Leitor de E-mail */}
-        <section className="lg:col-span-7 bg-[#0A0A0A] flex flex-col min-h-0">
+        <section className="lg:col-span-7 bg-[#13131A] flex flex-col min-h-0">
           {loadingMessage ? (
-            <div className="flex-1 flex items-center justify-center text-xs uppercase tracking-widest text-[#F5F5DC]/60">
-              Carregando mensagem...
+            <div className="p-6 space-y-4">
+              <div className="h-6 w-2/3 bg-[#1C1C26] animate-pulse" />
+              <div className="h-3 w-1/3 bg-[#1C1C26]/70 animate-pulse" />
+              <div className="h-48 w-full bg-[#1C1C26]/60 animate-pulse mt-6" />
             </div>
           ) : selectedMessage ? (
             <>
-              <div className="p-5 border-b border-zinc-800 flex flex-wrap items-start justify-between gap-4">
+              <div className="p-5 border-b border-white/10 bg-[#111118] flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1 min-w-0">
-                  <h2 className="text-lg font-bold text-[#FFD700] break-words">
+                  <h2 className="font-display text-lg tracking-[0.04em] text-[#F4F4F6] break-words">
                     {selectedMessage.assunto}
                   </h2>
-                  <p className="text-xs text-[#F5F5DC]/80">De: {selectedMessage.remetente}</p>
-                  <p className="text-[11px] text-[#F5F5DC]/50">{selectedMessage.data}</p>
+                  <p className="text-xs text-[#A1A1AA]">
+                    De: <span className="text-[#F4F4F6]">{selectedMessage.remetente}</span>
+                  </p>
+                  <p className="tabular-nums text-[11px] text-[#A1A1AA]/75">
+                    {selectedMessage.data}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleReply}
-                    className="inline-flex items-center gap-1.5 bg-[#FFD700] text-black font-bold text-xs uppercase tracking-wider px-3 py-2 cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 bg-[#FFD700] text-[#0A0A0D] font-bold text-xs uppercase tracking-[0.14em] px-3.5 py-2 hover:bg-[#F5F5DC] transition-colors cursor-pointer"
                   >
                     <Reply className="w-3.5 h-3.5" />
                     Responder
                   </button>
                   <button
                     type="button"
+                    title="Mover e-mail para a lixeira"
+                    aria-label="Excluir e-mail"
                     onClick={() => void handleDelete(selectedMessage.uid)}
-                    className="inline-flex items-center gap-1.5 border border-[#D30000] text-[#D30000] text-xs uppercase tracking-wider px-3 py-2 hover:bg-[#D30000] hover:text-white cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 border border-rose-500/40 bg-rose-950/30 text-rose-300 text-xs uppercase tracking-[0.14em] px-3 py-2 hover:bg-rose-900/50 hover:text-white transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Excluir
                   </button>
                 </div>
               </div>
-              <div className="flex-1 overflow-y-auto p-5 bg-black">
+              <div className="flex-1 overflow-y-auto p-6 bg-[#0A0A0D]">
                 {selectedMessage.html ? (
                   <div
-                    className="prose prose-invert max-w-none text-sm text-[#F5F5DC]"
+                    className="prose prose-invert max-w-none text-sm text-[#F4F4F6]"
                     dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(selectedMessage.html) }}
                   />
                 ) : (
-                  <pre className="whitespace-pre-wrap font-sans text-sm text-[#F5F5DC]">
+                  <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[#F4F4F6]">
                     {selectedMessage.texto || '(Mensagem sem conteúdo)'}
                   </pre>
                 )}
               </div>
             </>
           ) : (
-            <div className="flex-1 flex items-center justify-center text-xs uppercase tracking-widest text-[#F5F5DC]/40 p-8">
-              Selecione um e-mail para leitura
+            <div className="flex-1 flex flex-col items-center justify-center text-center p-8 space-y-2">
+              <p className="font-display text-base tracking-[0.08em] text-[#F4F4F6]/80">
+                Selecione uma correspondência
+              </p>
+              <p className="text-xs text-[#A1A1AA] max-w-xs">
+                Escolha um e-mail na lista ao lado para ler o conteúdo completo ou responder ao cliente.
+              </p>
             </div>
           )}
         </section>
@@ -292,16 +350,17 @@ export function AdminMail({
 
       {/* Modal Compositor */}
       {composeOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-[#0A0A0A] border border-zinc-800 p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h3 className="text-sm font-bold uppercase tracking-widest text-[#FFD700]">
-                {inReplyTo ? 'Responder E-mail' : 'Escrever E-mail'}
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-[#13131A] border border-white/15 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+              <h3 className="font-display text-base tracking-[0.08em] text-[#F4F4F6]">
+                {inReplyTo ? 'Responder E-mail' : 'Nova Mensagem'}
               </h3>
               <button
                 type="button"
+                aria-label="Fechar compositor"
                 onClick={() => setComposeOpen(false)}
-                className="text-[#F5F5DC]/60 hover:text-white cursor-pointer"
+                className="p-1.5 text-[#A1A1AA] hover:text-[#F4F4F6] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -309,63 +368,69 @@ export function AdminMail({
 
             <form onSubmit={handleSend} className="space-y-4">
               <div>
-                <label className="block text-[11px] uppercase tracking-widest mb-1">Para</label>
+                <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                  Destinatário
+                </label>
                 <input
                   type="email"
                   required
                   value={toEmail}
                   onChange={(e) => setToEmail(e.target.value)}
                   placeholder="cliente@exemplo.com"
-                  className="w-full bg-black border border-zinc-800 px-3 py-2 text-sm text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                  className="w-full min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] uppercase tracking-widest mb-1">Assunto</label>
+                <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                  Assunto
+                </label>
                 <input
                   type="text"
                   required
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Assunto do e-mail"
-                  className="w-full bg-black border border-zinc-800 px-3 py-2 text-sm text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                  className="w-full min-h-[42px] bg-[#0A0A0D] border border-white/10 px-3 py-2 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] uppercase tracking-widest mb-1">Mensagem</label>
+                <label className="block text-[11px] uppercase tracking-[0.14em] text-[#A1A1AA] mb-1.5">
+                  Mensagem
+                </label>
                 <textarea
                   required
                   rows={7}
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Digite sua mensagem (aceita HTML)..."
-                  className="w-full bg-black border border-zinc-800 px-3 py-2 text-sm text-[#F5F5DC] focus:outline-none focus:border-[#FFD700]"
+                  placeholder="Escreva sua mensagem (aceita HTML)…"
+                  className="w-full bg-[#0A0A0D] border border-white/10 px-3 py-2.5 text-sm text-[#F4F4F6] focus:outline-none focus:border-[#FFD700]"
                 />
               </div>
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <label className="flex items-center gap-2.5 text-xs text-[#F4F4F6]/90 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={useTemplate}
                   onChange={(e) => setUseTemplate(e.target.checked)}
-                  className="accent-[#FFD700]"
+                  className="accent-[#FFD700] w-4 h-4"
                 />
-                Usar template dark da Lunátika
+                Envolver no template editorial dark da Lunátika
               </label>
 
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setComposeOpen(false)}
-                  className="px-4 py-2 text-xs uppercase tracking-widest border border-zinc-800 hover:border-zinc-600 cursor-pointer"
+                  className="min-h-[42px] px-4 py-2 text-xs uppercase tracking-[0.16em] border border-white/10 bg-[#0A0A0D] text-[#F4F4F6] hover:border-white/25 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={sending}
-                  className="inline-flex items-center gap-2 bg-[#FFD700] text-black font-bold text-xs uppercase tracking-widest px-5 py-2 cursor-pointer disabled:opacity-50"
+                  className="min-h-[42px] inline-flex items-center gap-2 bg-[#FFD700] text-[#0A0A0D] font-bold text-xs uppercase tracking-[0.16em] px-5 py-2 hover:bg-[#F5F5DC] transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  {sending ? 'Enviando...' : 'Enviar'}
+                  {sending ? 'Enviando…' : 'Enviar mensagem'}
                 </button>
               </div>
             </form>
