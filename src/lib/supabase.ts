@@ -56,7 +56,7 @@ export async function checkIsAdminUser(email?: string | null): Promise<boolean> 
     const { data, error } = await supabase
       .from('admins_lunatika')
       .select('email')
-      .ilike('email', normalized)
+      .eq('email', normalized)
       .maybeSingle();
     if (error) return false;
     return Boolean(data?.email);

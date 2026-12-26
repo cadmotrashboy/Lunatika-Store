@@ -113,10 +113,17 @@ export function CartDrawer({
   const [cepLoading, setCepLoading] = useState(false);
   const [cepError, setCepError] = useState<string | null>(null);
   const lastFetchedCep = useRef('');
+  // Chave de idempotência do pagamento: clique duplo reaproveita a mesma cobrança
+  const idempotencyKey = useRef<string | null>(null);
 
   const [shippingOptions, setShippingOptions] = useState<ShippingOption[]>(DEFAULT_SHIPPING_OPTIONS);
   const [selectedShippingId, setSelectedShippingId] = useState<string>(DEFAULT_SHIPPING_OPTIONS[0].id);
   const [metodoPagamento, setMetodoPagamento] = useState<'PIX' | 'CREDIT_CARD'>('PIX');
+
+  // Mudou o pedido (itens, frete ou forma de pagamento): precisa de uma chave nova
+  useEffect(() => {
+    idempotencyKey.current = null;
+  }, [items, selectedShippingId, metodoPagamento]);
 
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -285,9 +292,13 @@ export function CartDrawer({
         peso_kg: 0.3,
       }));
 
+      if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
       const res = await fetch(`${BACKEND_URL}/pagamento/processar`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey.current,
+        },
         body: JSON.stringify({
           billingType: metodoPagamento,
           tipo_pessoa: tipoPessoa,
@@ -332,6 +343,7 @@ export function CartDrawer({
       }
 
       if (!res.ok) {
+        idempotencyKey.current = null; // falhou: a próxima tentativa usa uma chave nova
         throw new Error(data.detail || `Não foi possível processar o pedido (HTTP ${res.status}).`);
       }
 

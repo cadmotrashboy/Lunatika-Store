@@ -1,12 +1,17 @@
+import hashlib
+import html
 import logging
 import os
 import re
 import sys
+import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from supabase import Client, create_client
@@ -717,13 +722,61 @@ async def iniciar_aviso_de_rastreio() -> None:
         mensagens.loop_rastreios(get_supabase_client, SUPERFRETE_BASE_URL, get_superfrete_headers)
     )
 
+# CORS restrito ao site da loja (a autenticação usa Bearer token, não cookies).
+# Sobrescreva com CORS_ORIGINS="https://a.com,https://b.com" (ex.: domínio de preview da Vercel).
+CORS_ORIGINS = [
+    origem.strip().rstrip("/")
+    for origem in os.getenv(
+        "CORS_ORIGINS", "https://lunatika.com.br,https://www.lunatika.com.br"
+    ).split(",")
+    if origem.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=CORS_ORIGINS,
+    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",  # desenvolvimento local
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Cache-Control", "Idempotency-Key"],
+    expose_headers=["Idempotent-Replay", "Retry-After"],
 )
+
+
+# ---------------------------------------------------------------------------
+# Rate limiting simples (janela deslizante, em memória, por IP)
+# ---------------------------------------------------------------------------
+_RATE_BUCKETS: dict[str, deque[float]] = {}
+
+
+def client_ip(request: Request) -> str:
+    # Atrás do Caddy/Vercel o último item de X-Forwarded-For é o IP visto pelo proxy confiável.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[-1].strip() or "unknown"
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit(nome: str, max_requisicoes: int, janela_s: int = 60):
+    async def verificar(request: Request) -> None:
+        agora = time.monotonic()
+        chave = f"{nome}:{client_ip(request)}"
+        fila = _RATE_BUCKETS.setdefault(chave, deque())
+        while fila and agora - fila[0] > janela_s:
+            fila.popleft()
+        if len(fila) >= max_requisicoes:
+            logger.warning("Rate limit excedido | rota=%s | ip=%s", nome, chave.split(":", 1)[1])
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="As forças ocultas pedem calma: muitas tentativas. Aguarde um instante.",
+                headers={"Retry-After": str(janela_s)},
+            )
+        fila.append(agora)
+        if len(_RATE_BUCKETS) > 5000:  # evita crescimento indefinido
+            for k in [k for k, v in _RATE_BUCKETS.items() if not v or agora - v[-1] > janela_s]:
+                _RATE_BUCKETS.pop(k, None)
+
+    return verificar
 
 
 @app.get("/health", tags=["Health"])
@@ -785,8 +838,18 @@ async def cotar_frete_superfrete(
     return opcoes
 
 
-@app.post("/frete/calcular", status_code=status.HTTP_200_OK, tags=["Frete"])
-@app.post("/calcular-frete", status_code=status.HTTP_200_OK, include_in_schema=False)
+@app.post(
+    "/frete/calcular",
+    status_code=status.HTTP_200_OK,
+    tags=["Frete"],
+    dependencies=[Depends(rate_limit("frete", 30))],
+)
+@app.post(
+    "/calcular-frete",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
+    dependencies=[Depends(rate_limit("frete", 30))],
+)
 async def calcular_frete(payload: CalcularFreteRequest) -> dict[str, Any]:
     """
     Calcula opções de frete (PAC, SEDEX, Mini Envios, Loggi) via SuperFrete.
@@ -853,8 +916,100 @@ def extract_asaas_error_description(response: httpx.Response) -> str:
     return response.text or "Transação não autorizada pelo emissor."
 
 
-@app.post("/pagamento/processar", status_code=status.HTTP_200_OK, tags=["Pagamentos"])
+IDEMPOTENCIA_TTL = timedelta(hours=24)
+IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,128}$")
+
+
+def reservar_idempotencia(escopo: str, chave: str, hash_corpo: str) -> Optional[dict[str, Any]]:
+    """
+    Reserva a chave antes de cobrar. Retorna None quando o fluxo pode seguir, ou a resposta
+    guardada quando é uma repetição legítima. Se a tabela estiver indisponível, segue sem
+    idempotência (nunca bloqueia uma venda por falha desse mecanismo).
+    """
+    try:
+        supabase = get_supabase_client()
+        tabela = supabase.table("idempotencia_lunatika")
+        linha = {"chave": chave, "escopo": escopo, "hash_corpo": hash_corpo}
+        try:
+            tabela.insert(linha).execute()
+            return None
+        except Exception:
+            existente = tabela.select("*").eq("chave", chave).limit(1).execute().data
+            if not existente:
+                raise
+            reg = existente[0]
+            criado_em = datetime.fromisoformat(str(reg["criado_em"]).replace("Z", "+00:00"))
+            if datetime.now(timezone.utc) - criado_em > IDEMPOTENCIA_TTL:
+                tabela.delete().eq("chave", chave).execute()
+                tabela.insert(linha).execute()
+                return None
+            if reg.get("escopo") != escopo or reg.get("hash_corpo") != hash_corpo:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Esta Idempotency-Key já foi usada em outro pedido. Gere uma nova chave.",
+                )
+            if reg.get("resposta") is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Este pedido ainda está sendo processado. Aguarde alguns segundos.",
+                )
+            return reg["resposta"]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Idempotência indisponível; seguindo sem proteção: %s", str(exc))
+        return None
+
+
+def finalizar_idempotencia(chave: str, resposta: Optional[dict[str, Any]]) -> None:
+    """Grava a resposta (sucesso) ou libera a chave (falha) para permitir nova tentativa."""
+    try:
+        tabela = get_supabase_client().table("idempotencia_lunatika")
+        if resposta is None:
+            tabela.delete().eq("chave", chave).execute()
+        else:
+            tabela.update({"resposta": resposta}).eq("chave", chave).execute()
+    except Exception as exc:
+        logger.warning("Falha ao finalizar idempotência (%s): %s", chave, str(exc))
+
+
+@app.post(
+    "/pagamento/processar",
+    status_code=status.HTTP_200_OK,
+    tags=["Pagamentos"],
+    dependencies=[Depends(rate_limit("pagamento", 10))],
+)
 async def processar_pagamento(
+    payload: ProcessarPagamentoRequest,
+    request: Request,
+    response: Response,
+    idempotency_key: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    """Cria a cobrança; com o header Idempotency-Key, repetir a chamada não cobra duas vezes."""
+    if idempotency_key is None:
+        return await _processar_pagamento(payload, request)
+
+    chave = idempotency_key.strip()
+    if not IDEMPOTENCY_KEY_RE.match(chave):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Idempotency-Key inválida: use de 8 a 128 caracteres (letras, números, _ . : -).",
+        )
+    hash_corpo = hashlib.sha256(payload.model_dump_json().encode("utf-8")).hexdigest()
+    guardada = reservar_idempotencia("pagamento", chave, hash_corpo)
+    if guardada is not None:
+        response.headers["Idempotent-Replay"] = "true"
+        return guardada
+    try:
+        resultado = await _processar_pagamento(payload, request)
+    except BaseException:
+        finalizar_idempotencia(chave, None)
+        raise
+    finalizar_idempotencia(chave, resultado)
+    return resultado
+
+
+async def _processar_pagamento(
     payload: ProcessarPagamentoRequest, request: Request
 ) -> dict[str, Any]:
     """
@@ -870,7 +1025,6 @@ async def processar_pagamento(
             detail="ASAAS_API_KEY não configurada no servidor.",
         )
 
-    from datetime import datetime, timedelta
 
     cpf_clean = sanitize_digits(payload.cpf)
     phone_clean = sanitize_digits(payload.telefone)
@@ -1201,16 +1355,55 @@ async def processar_pagamento(
         ) from exc
 
 
-@app.post("/emails/boas-vindas", status_code=status.HTTP_200_OK, tags=["E-mails"])
+WELCOME_SUBJECT = "Bem-vindo à Lunátika — Seu pacto foi selado 🦇"
+
+
+@app.post(
+    "/emails/boas-vindas",
+    status_code=status.HTTP_200_OK,
+    tags=["E-mails"],
+    dependencies=[Depends(rate_limit("boas-vindas", 5))],
+)
 async def enviar_boas_vindas(payload: WelcomeEmailRequest) -> dict[str, Any]:
-    """Dispara o e-mail temático de boas-vindas ao criar conta na Lunátika Store."""
+    """
+    Dispara o e-mail de boas-vindas ao criar conta. Rota pública, então só envia quando o e-mail
+    pertence a uma conta criada há poucos minutos e ainda não recebeu a mensagem; em qualquer
+    outro caso responde "ignored" (resposta neutra, sem revelar se a conta existe).
+    """
+    email = payload.email.strip().lower()
+    ignorado = {"status": "ignored"}
     try:
         supabase = get_supabase_client()
-        html = build_welcome_email_html(payload.nome_completo)
+        try:
+            conta = supabase.rpc(
+                "usuario_recente_por_email", {"p_email": email, "p_minutos": 30}
+            ).execute()
+        except Exception as exc:
+            logger.warning("Boas-vindas: verificação de conta indisponível: %s", str(exc))
+            return ignorado
+        if not conta.data:
+            logger.info("Boas-vindas ignorado: sem conta recente para o e-mail informado.")
+            return ignorado
+
+        ja_enviado = (
+            supabase.table("logs_emails_lunatika")
+            .select("id")
+            .eq("destinatario", email)
+            .eq("assunto", WELCOME_SUBJECT)
+            .eq("status", "enviado")
+            .limit(1)
+            .execute()
+        )
+        if ja_enviado.data:
+            return ignorado
+
+        registro = conta.data[0]
+        nome_conta = registro.get("nome_completo") if isinstance(registro, dict) else registro
+        nome = html.escape((nome_conta or payload.nome_completo or "").strip()[:120])
         resultado = await enviar_email_smtp(
-            to_email=payload.email,
-            subject="Bem-vindo à Lunátika — Seu pacto foi selado 🦇",
-            html_body=html,
+            to_email=email,
+            subject=WELCOME_SUBJECT,
+            html_body=build_welcome_email_html(nome),
             tipo="transacional",
             supabase=supabase,
         )
@@ -1219,7 +1412,7 @@ async def enviar_boas_vindas(payload: WelcomeEmailRequest) -> dict[str, Any]:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=resultado.get("erro", "Falha ao enviar e-mail via SMTP."),
             )
-        return {"status": "sent", "email": payload.email}
+        return {"status": "sent"}
     except HTTPException:
         raise
     except Exception as exc:
@@ -1638,7 +1831,7 @@ def _is_email_authorized_admin(supabase: Client, email_addr: str) -> bool:
         resp = (
             supabase.table("admins_lunatika")
             .select("email")
-            .ilike("email", normalized)
+            .eq("email", normalized)
             .limit(1)
             .execute()
         )
