@@ -293,10 +293,30 @@ export async function fetchMessage(
   );
 }
 
-export async function deleteMessage(token: string, uid: string): Promise<void> {
-  await apiRequest<{ status: string }>(`/mail/message/${encodeURIComponent(uid)}`, token, {
-    method: 'DELETE',
-  });
+export function isTrashFolder(folder: string): boolean {
+  return /(trash|lixeira)/i.test(folder);
+}
+
+export async function deleteMessage(token: string, uid: string, folder = 'INBOX'): Promise<void> {
+  if (folder === 'INBOX') {
+    await apiRequest<{ status: string }>(`/mail/message/${encodeURIComponent(uid)}`, token, {
+      method: 'DELETE',
+    });
+    return;
+  }
+  // Rota com a pasta no caminho: um backend antigo responde 404 (e nunca apaga da INBOX por engano)
+  try {
+    await apiRequest<{ status: string }>(
+      `/v1/admin/mail/pastas/${encodeURIComponent(folder)}/mensagens/${encodeURIComponent(uid)}`,
+      token,
+      { method: 'DELETE' }
+    );
+  } catch (err) {
+    if (isMissingRoute(err)) {
+      throw new Error('O backend ainda não permite excluir fora da caixa de entrada. Atualize o servidor.');
+    }
+    throw err;
+  }
 }
 
 export async function sendWebmail(

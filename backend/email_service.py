@@ -566,21 +566,48 @@ async def fetch_email_message(uid: str, folder: str = "INBOX") -> dict[str, Any]
     return await asyncio.to_thread(_fetch_message_sync, uid, folder)
 
 
-def _delete_message_sync(uid: str) -> None:
+def _quote_folder(name: str) -> str:
+    return f'"{name}"' if (" " in name and not name.startswith('"')) else name
+
+
+def _is_trash_folder(name: str) -> bool:
+    return bool(re.search(r"(trash|lixeira)", name, re.IGNORECASE))
+
+
+def _delete_message_sync(uid: str, folder: str = "INBOX") -> None:
+    """Move o e-mail para a lixeira. Nunca apaga definitivamente: sem lixeira ou dentro dela, recusa."""
+    origem = (folder or "INBOX").strip()
+    if _is_trash_folder(origem):
+        raise ValueError("Este e-mail já está na lixeira; a exclusão definitiva não é permitida.")
     client = _connect_imap()
     try:
-        client.select("INBOX", readonly=False)
+        lixeiras: list[str] = []
+        try:
+            st_list, list_data = client.list()
+            if st_list == "OK" and list_data:
+                lixeiras = [f for f in _parse_imap_folders(list_data) if _is_trash_folder(f)]
+        except Exception:
+            pass
+        candidatas = lixeiras or ["Trash", "INBOX.Trash"]
+
+        status_sel, _ = client.select(_quote_folder(origem), readonly=False)
+        if status_sel != "OK":
+            raise RuntimeError(f"Não foi possível abrir a pasta IMAP '{origem}'.")
         uid_bytes = uid.encode("utf-8")
-        moved = False
-        for trash_folder in ("Trash", "INBOX.Trash"):
-            res, _ = client.uid("copy", uid_bytes, trash_folder)
+        copiado = False
+        for destino in candidatas:
+            res, _ = client.uid("copy", uid_bytes, _quote_folder(destino))
             if res == "OK":
-                moved = True
+                copiado = True
                 break
+        if not copiado:
+            raise RuntimeError("Não foi possível copiar o e-mail para a lixeira; nada foi apagado.")
+
         client.uid("store", uid_bytes, "+FLAGS", "(\\Deleted)")
-        client.expunge()
-        if not moved:
-            logger.info("E-mail UID %s removido da INBOX sem pasta Trash dedicada.", uid)
+        # UID EXPUNGE remove só esta mensagem (UIDPLUS); sem suporte, cai no EXPUNGE comum
+        res_exp, _ = client.uid("expunge", uid_bytes)
+        if res_exp != "OK":
+            client.expunge()
     finally:
         try:
             client.logout()
@@ -588,5 +615,5 @@ def _delete_message_sync(uid: str) -> None:
             pass
 
 
-async def delete_email_message(uid: str) -> None:
-    await asyncio.to_thread(_delete_message_sync, uid)
+async def delete_email_message(uid: str, folder: str = "INBOX") -> None:
+    await asyncio.to_thread(_delete_message_sync, uid, folder)

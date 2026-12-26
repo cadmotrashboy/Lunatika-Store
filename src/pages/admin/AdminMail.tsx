@@ -14,6 +14,7 @@ import {
 import {
   deleteMessage,
   fetchMessage,
+  isTrashFolder,
   sendWebmail,
   type FullMessage,
   type InboxItem,
@@ -191,7 +192,7 @@ export function AdminMail({
 
   const handleDelete = async (uid: string) => {
     try {
-      await deleteMessage(token, uid);
+      await deleteMessage(token, uid, currentFolder);
       onRemoveFromInbox(uid);
       if (selectedUid === uid) {
         setSelectedUid(null);
@@ -485,8 +486,8 @@ export function AdminMail({
                     <Reply className="w-3.5 h-3.5" />
                     Responder
                   </button>
-                  {/* A API só exclui da INBOX (UIDs são por pasta) */}
-                  {currentFolder === 'INBOX' && (
+                  {/* Move para a lixeira; dentro da própria lixeira não há exclusão definitiva */}
+                  {!isTrashFolder(currentFolder) && (
                     <button
                       type="button"
                       title="Mover e-mail para a lixeira"

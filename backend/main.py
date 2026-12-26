@@ -70,7 +70,23 @@ SUPERFRETE_BASE_URL = (
 )
 
 # Endereço de origem da Lunátika Store (Remetente SuperFrete)
-STORE_ORIGIN_CEP = re.sub(r"\D", "", os.getenv("STORE_ORIGIN_CEP", "01153000"))
+STORE_ORIGIN_CEP = re.sub(r"\D", "", os.getenv("STORE_ORIGIN_CEP", ""))
+ORIGEM_CEP_VALIDA = len(STORE_ORIGIN_CEP) == 8
+if not ORIGEM_CEP_VALIDA:
+    # Sem fallback: um CEP de origem errado geraria cotação e etiqueta com o remetente errado.
+    logging.getLogger("lunatika-backend").error(
+        "STORE_ORIGIN_CEP ausente ou inválido (precisa de 8 dígitos): cotação de frete e etiquetas "
+        "ficam bloqueadas até corrigir o .env e recriar o contêiner."
+    )
+
+
+def exigir_cep_origem() -> str:
+    if not ORIGEM_CEP_VALIDA:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CEP de origem da loja não configurado no servidor (STORE_ORIGIN_CEP).",
+        )
+    return STORE_ORIGIN_CEP
 STORE_SENDER_NAME = os.getenv("STORE_SENDER_NAME", "Lunatika Store").strip()
 STORE_SENDER_ADDRESS = os.getenv("STORE_SENDER_ADDRESS", "Rua Exemplo").strip()
 STORE_SENDER_NUMBER = os.getenv("STORE_SENDER_NUMBER", "100").strip()
@@ -608,7 +624,7 @@ async def emitir_etiqueta_superfrete(
             "district": STORE_SENDER_DISTRICT,
             "city": STORE_SENDER_CITY,
             "state_abbr": STORE_SENDER_STATE,
-            "postal_code": STORE_ORIGIN_CEP,
+            "postal_code": exigir_cep_origem(),
         },
         "to": {
             "name": customer_name,
@@ -732,6 +748,33 @@ async def iniciar_aviso_de_rastreio() -> None:
     app.state.tarefa_rastreio = asyncio.create_task(
         mensagens.loop_rastreios(get_supabase_client, SUPERFRETE_BASE_URL, get_superfrete_headers)
     )
+
+IDEMPOTENCIA_LIMPEZA_INTERVALO_S = 6 * 3600
+
+
+def limpar_idempotencia_expirada() -> None:
+    """Apaga chaves de idempotência além do TTL (24 h); a tabela só serve para repetições recentes."""
+    limite = (datetime.now(timezone.utc) - IDEMPOTENCIA_TTL).isoformat()
+    get_supabase_client().table("idempotencia_lunatika").delete().lt("criado_em", limite).execute()
+
+
+async def loop_limpeza_idempotencia() -> None:
+    import asyncio
+
+    while True:
+        try:
+            await asyncio.to_thread(limpar_idempotencia_expirada)
+        except Exception as exc:
+            logger.warning("Limpeza de idempotência falhou (tenta de novo no próximo ciclo): %s", str(exc))
+        await asyncio.sleep(IDEMPOTENCIA_LIMPEZA_INTERVALO_S)
+
+
+@app.on_event("startup")
+async def iniciar_limpeza_idempotencia() -> None:
+    import asyncio
+
+    app.state.tarefa_limpeza_idempotencia = asyncio.create_task(loop_limpeza_idempotencia())
+
 
 # CORS restrito ao site da loja (a autenticação usa Bearer token, não cookies).
 # Sobrescreva com CORS_ORIGINS="https://a.com,https://b.com" (ex.: domínio de preview da Vercel).
@@ -870,6 +913,7 @@ async def health_check() -> dict[str, str]:
         "status": "ok",
         "service": "lunatika-post-sales",
         "superfrete_env": SUPERFRETE_ENV,
+        "origem_cep": "ok" if ORIGEM_CEP_VALIDA else "invalido",
     }
 
 
@@ -884,7 +928,7 @@ async def cotar_frete_superfrete(
 ) -> list[dict[str, Any]]:
     """Cota o frete na SuperFrete (calculator). Todos os produtos precisam de peso e dimensões."""
     calculator_body = {
-        "from": {"postal_code": STORE_ORIGIN_CEP},
+        "from": {"postal_code": exigir_cep_origem()},
         "to": {"postal_code": cep_destino},
         "services": services,
         "options": {
@@ -2131,12 +2175,15 @@ async def webmail_send(
 @app.delete("/mail/message/{uid}", status_code=status.HTTP_200_OK, tags=["Webmail"])
 async def webmail_delete_message(
     uid: str,
+    folder: str = Query("INBOX", description="Pasta IMAP de origem"),
     _admin: str = Depends(verify_admin_user),
 ) -> dict[str, str]:
-    """Move o e-mail para a lixeira (Trash) no IMAP."""
+    """Move o e-mail para a lixeira (Trash) no IMAP. Não há exclusão definitiva."""
     try:
-        await delete_email_message(uid)
-        return {"status": "deleted", "uid": uid}
+        await delete_email_message(uid, folder)
+        return {"status": "deleted", "uid": uid, "folder": folder}
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Erro ao excluir mensagem UID %s via IMAP: %s", uid, str(exc))
         raise HTTPException(
@@ -2698,6 +2745,20 @@ _alias("/admin/campanhas", disparar_campanha_emails, "POST", "dispararCampanha",
 _alias("/admin/mail/mensagens", webmail_send, "POST", "enviarMensagem", ["Webmail"])
 _alias("/admin/mail/mensagens/{uid}", webmail_get_message, "GET", "lerMensagem", ["Webmail"])
 _alias("/admin/mail/mensagens/{uid}", webmail_delete_message, "DELETE", "excluirMensagem", ["Webmail"])
+
+
+# Rota nova com a pasta no caminho: um backend antigo responde 404 aqui (e não apaga da INBOX por engano)
+@v1.delete(
+    "/admin/mail/pastas/{folder:path}/mensagens/{uid}",
+    operation_id="excluirMensagemDaPasta",
+    tags=["Webmail"],
+    summary="Move a mensagem de uma pasta para a lixeira",
+    responses=ERROS_PADRAO,
+)
+async def v1_excluir_mensagem_da_pasta(
+    folder: str, uid: str, _admin: str = Depends(verify_admin_user)
+) -> dict[str, str]:
+    return await webmail_delete_message(uid=uid, folder=folder, _admin=_admin)
 _alias("/health", health_check, "GET", "verificarSaude", ["Health"])
 
 app.include_router(v1)
