@@ -89,6 +89,8 @@ Um único formato, inclusive para validação (handler global para `HTTPExceptio
 }
 ```
 
+**Implementado (passo 2):** o corpo também traz `detail` (texto) para os clientes antigos; a validação (422) devolve `detail` como texto e a lista por campo em `error.details`; toda resposta ganha o header `X-Request-ID`.
+
 Códigos úteis: `PRODUTO_NAO_ENCONTRADO`, `PAGAMENTO_RECUSADO`, `FRETE_INDISPONIVEL`, `NAO_AUTORIZADO`, `LIMITE_EXCEDIDO`.
 A mensagem mantém a voz da marca; o `code` é o que o frontend usa na lógica.
 

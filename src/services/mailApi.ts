@@ -176,7 +176,13 @@ async function apiRequest<T>(
   }
 
   if (!resp.ok) {
-    const detail = typeof data.detail === 'string' ? data.detail : `Erro HTTP ${resp.status}`;
+    const apiError = data.error as { message?: unknown } | undefined;
+    const detail =
+      typeof apiError?.message === 'string'
+        ? apiError.message
+        : typeof data.detail === 'string'
+          ? data.detail
+          : `Erro HTTP ${resp.status}`;
     throw new Error(detail);
   }
 

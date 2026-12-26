@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -12,8 +13,11 @@ from typing import Any, Optional
 import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from supabase import Client, create_client
 
 import mensagens
@@ -739,8 +743,81 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Cache-Control", "Idempotency-Key"],
-    expose_headers=["Idempotent-Replay", "Retry-After"],
+    expose_headers=["Idempotent-Replay", "Retry-After", "X-Request-ID"],
 )
+
+
+# ---------------------------------------------------------------------------
+# Erros padronizados: {"detail": "<mensagem>", "error": {code, message, status, details?, request_id}}
+# `detail` (texto) continua presente para os clientes que já o leem.
+# ---------------------------------------------------------------------------
+ERROR_CODES = {
+    400: "REQUISICAO_INVALIDA",
+    401: "NAO_AUTORIZADO",
+    403: "ACESSO_NEGADO",
+    404: "NAO_ENCONTRADO",
+    405: "METODO_NAO_PERMITIDO",
+    409: "CONFLITO",
+    422: "DADOS_INVALIDOS",
+    429: "LIMITE_EXCEDIDO",
+    500: "ERRO_INTERNO",
+    502: "SERVICO_EXTERNO_INDISPONIVEL",
+    503: "SERVICO_INDISPONIVEL",
+}
+
+
+def build_error_response(
+    request: Request,
+    status_code: int,
+    message: str,
+    details: Optional[list[dict[str, str]]] = None,
+    headers: Optional[dict[str, str]] = None,
+) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", None)
+    error: dict[str, Any] = {
+        "code": ERROR_CODES.get(status_code, f"HTTP_{status_code}"),
+        "message": message,
+        "status": status_code,
+        "request_id": request_id,
+    }
+    if details:
+        error["details"] = details
+    out_headers = dict(headers or {})
+    if request_id:
+        out_headers["X-Request-ID"] = request_id
+    return JSONResponse(
+        status_code=status_code,
+        content={"detail": message, "error": error},
+        headers=out_headers,
+    )
+
+
+@app.middleware("http")
+async def adicionar_request_id(request: Request, call_next):
+    request.state.request_id = f"req_{uuid.uuid4().hex[:12]}"
+    response = await call_next(request)
+    response.headers.setdefault("X-Request-ID", request.state.request_id)
+    return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def tratar_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    message = exc.detail if isinstance(exc.detail, str) else "Requisição recusada."
+    return build_error_response(request, exc.status_code, message, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def tratar_validacao(request: Request, exc: RequestValidationError) -> JSONResponse:
+    details = [
+        {
+            "field": ".".join(str(parte) for parte in err.get("loc", ()) if parte != "body"),
+            "issue": str(err.get("msg", "valor inválido")),
+        }
+        for err in exc.errors()
+    ]
+    resumo = "; ".join(f"{d['field'] or 'corpo'}: {d['issue']}" for d in details[:3])
+    message = f"As forças ocultas recusaram esta transação: dados inválidos ({resumo})."
+    return build_error_response(request, 422, message, details=details)
 
 
 # ---------------------------------------------------------------------------
