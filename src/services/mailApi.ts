@@ -15,11 +15,25 @@ export interface InboxMeta {
   folder: string;
   total_in_folder: number;
   folders: string[];
+  has_more?: boolean;
+  next_before_uid?: number | null;
 }
 
 export interface InboxResponse {
   items: InboxItem[];
   meta?: InboxMeta;
+}
+
+export interface PageMeta {
+  total: number;
+  page: number;
+  per_page: number;
+  total_pages: number;
+}
+
+export interface Page<T> {
+  items: T[];
+  meta: PageMeta;
 }
 
 export interface FullMessage {
@@ -140,6 +154,35 @@ export interface PedidoUpdatePayload {
   nfe_xml_url?: string;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+// Backend ainda sem as rotas /v1 (ex.: VPS não atualizada): usa a rota antiga
+function isMissingRoute(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 404 || err.status === 405);
+}
+
+// Aceita o formato novo ({data, meta}) e o antigo ({items})
+function toPage<T>(raw: { data?: T[]; items?: T[]; meta?: Partial<PageMeta> }, perPage: number, page: number): Page<T> {
+  const items = Array.isArray(raw.data) ? raw.data : Array.isArray(raw.items) ? raw.items : [];
+  const total = typeof raw.meta?.total === 'number' ? raw.meta.total : items.length;
+  return {
+    items,
+    meta: {
+      total,
+      page: raw.meta?.page ?? page,
+      per_page: raw.meta?.per_page ?? perPage,
+      total_pages: raw.meta?.total_pages ?? 1,
+    },
+  };
+}
+
 async function apiRequest<T>(
   path: string,
   token: string,
@@ -183,7 +226,7 @@ async function apiRequest<T>(
         : typeof data.detail === 'string'
           ? data.detail
           : `Erro HTTP ${resp.status}`;
-    throw new Error(detail);
+    throw new ApiError(detail, resp.status);
   }
 
   // 200 sem JSON = a chamada não chegou na API (ex.: o site devolveu o index.html)
@@ -221,12 +264,18 @@ export async function checkBackendHealth(): Promise<BackendHealth> {
 export async function fetchInbox(
   token: string,
   limit = 30,
-  folder = 'INBOX'
+  folder = 'INBOX',
+  beforeUid?: number
 ): Promise<InboxResponse> {
-  const data = await apiRequest<{ items?: InboxItem[]; meta?: InboxMeta }>(
-    `/mail/inbox?limit=${encodeURIComponent(String(limit))}&folder=${encodeURIComponent(folder)}`,
-    token
-  );
+  const qs = `limit=${encodeURIComponent(String(limit))}&folder=${encodeURIComponent(folder)}`;
+  try {
+    const v1 = `/v1/admin/mail/mensagens?${qs}${beforeUid ? `&before_uid=${beforeUid}` : ''}`;
+    const data = await apiRequest<{ data?: InboxItem[]; meta?: InboxMeta }>(v1, token);
+    return { items: Array.isArray(data.data) ? data.data : [], meta: data.meta };
+  } catch (err) {
+    if (!isMissingRoute(err) || beforeUid) throw err;
+  }
+  const data = await apiRequest<{ items?: InboxItem[]; meta?: InboxMeta }>(`/mail/inbox?${qs}`, token);
   return {
     items: Array.isArray(data.items) ? data.items : [],
     meta: data.meta,
@@ -268,6 +317,20 @@ export async function fetchEmailLogs(token: string, limit = 100): Promise<EmailL
   return Array.isArray(data.items) ? data.items : [];
 }
 
+export async function fetchEmailLogsPage(
+  token: string,
+  page = 1,
+  perPage = 100
+): Promise<Page<EmailLogItem>> {
+  const qs = `page=${page}&per_page=${perPage}`;
+  try {
+    return toPage(await apiRequest(`/v1/admin/campanhas?${qs}`, token), perPage, page);
+  } catch (err) {
+    if (!isMissingRoute(err) || page > 1) throw err;
+  }
+  return toPage(await apiRequest(`/admin/emails/historico?limit=${perPage}`, token), perPage, page);
+}
+
 export async function dispatchCampaign(
   token: string,
   payload: CampaignSendPayload
@@ -295,6 +358,37 @@ export async function fetchAdminPedidos(
   const qs = params.toString() ? `?${params.toString()}` : '';
   const data = await apiRequest<{ items?: PedidoAdmin[] }>(`/admin/pedidos${qs}`, token);
   return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function fetchAdminPedidosPage(
+  token: string,
+  opts: {
+    page?: number;
+    perPage?: number;
+    status_pedido?: string;
+    nfe_status?: string;
+    q?: string;
+    sort?: string;
+  } = {}
+): Promise<Page<PedidoAdmin>> {
+  const page = opts.page ?? 1;
+  const perPage = opts.perPage ?? 100;
+  const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+  if (opts.status_pedido && opts.status_pedido !== 'all') params.set('status_pedido', opts.status_pedido);
+  if (opts.nfe_status && opts.nfe_status !== 'all') params.set('nfe_status', opts.nfe_status);
+  if (opts.q?.trim()) params.set('q', opts.q.trim());
+  if (opts.sort) params.set('sort', opts.sort);
+  try {
+    return toPage(await apiRequest(`/v1/admin/pedidos?${params.toString()}`, token), perPage, page);
+  } catch (err) {
+    if (!isMissingRoute(err) || page > 1) throw err;
+  }
+  const legacy = await fetchAdminPedidos(token, {
+    status_pedido: opts.status_pedido,
+    nfe_status: opts.nfe_status,
+    q: opts.q,
+  });
+  return toPage({ items: legacy }, perPage, page);
 }
 
 export async function updateAdminPedido(

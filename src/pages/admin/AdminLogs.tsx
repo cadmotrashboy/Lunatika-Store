@@ -8,15 +8,18 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { EmailLogItem } from '../../services/mailApi';
+import type { EmailLogItem, PageMeta } from '../../services/mailApi';
 
 interface AdminLogsProps {
   logs: EmailLogItem[];
+  meta: PageMeta | null;
   loading: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => Promise<void>;
   onRefresh: () => Promise<void>;
 }
 
-export function AdminLogs({ logs, loading, onRefresh }: AdminLogsProps) {
+export function AdminLogs({ logs, meta, loading, loadingMore, onLoadMore, onRefresh }: AdminLogsProps) {
   const [tipoFilter, setTipoFilter] = useState<'all' | 'transacional' | 'marketing'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'enviado' | 'erro'>('all');
   const [search, setSearch] = useState('');
@@ -218,6 +221,21 @@ export function AdminLogs({ logs, loading, onRefresh }: AdminLogsProps) {
             </tbody>
           </table>
         )}
+        <div className="flex flex-col items-center gap-2 py-5 border-t border-white/10">
+            <p className="tabular-nums text-[11px] text-[#A1A1AA]">
+              Mostrando {logs.length} de {meta?.total ?? logs.length}
+            </p>
+            {meta && logs.length < meta.total && (
+              <button
+                type="button"
+                onClick={() => void onLoadMore()}
+                disabled={loadingMore}
+                className="min-h-[40px] border border-white/10 bg-[#0A0A0D] px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-[#F4F4F6] hover:border-[#FFD700]/60 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {loadingMore ? 'Carregando…' : 'Carregar mais envios'}
+              </button>
+            )}
+          </div>
       </div>
 
       {/* Modal de Diagnóstico de Erro */}

@@ -16,6 +16,7 @@ import { formatBRL } from '../../data/products';
 import {
   updateAdminPedido,
   type NfeStatus,
+  type PageMeta,
   type PedidoAdmin,
   type PedidoStatus,
 } from '../../services/mailApi';
@@ -24,7 +25,10 @@ import { formatCpfCnpj, maskCEP, maskPhone } from '../../utils/brValidation';
 interface AdminOrdersProps {
   token: string;
   pedidos: PedidoAdmin[];
+  meta: PageMeta | null;
   loading: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => Promise<void>;
   onRefresh: () => Promise<void>;
   onPedidoUpdated: (updated: PedidoAdmin) => void;
   onNotify: (type: 'ok' | 'err', text: string) => void;
@@ -83,7 +87,10 @@ const NFE_LABELS: Record<NfeStatus, { label: string; badgeClass: string }> = {
 export function AdminOrders({
   token,
   pedidos,
+  meta,
   loading,
+  loadingMore,
+  onLoadMore,
   onRefresh,
   onPedidoUpdated,
   onNotify,
@@ -450,6 +457,21 @@ export function AdminOrders({
             </tbody>
           </table>
         )}
+        <div className="flex flex-col items-center gap-2 py-5 border-t border-white/10">
+            <p className="tabular-nums text-[11px] text-[#A1A1AA]">
+              Mostrando {pedidos.length} de {meta?.total ?? pedidos.length}
+            </p>
+            {meta && pedidos.length < meta.total && (
+              <button
+                type="button"
+                onClick={() => void onLoadMore()}
+                disabled={loadingMore}
+                className="min-h-[40px] border border-white/10 bg-[#0A0A0D] px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-[#F4F4F6] hover:border-[#FFD700]/60 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {loadingMore ? 'Carregando…' : 'Carregar mais pedidos'}
+              </button>
+            )}
+          </div>
       </div>
 
       {/* Drawer Lateral Slide-over de Detalhes do Pedido */}

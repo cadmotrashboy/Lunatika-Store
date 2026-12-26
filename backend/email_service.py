@@ -388,7 +388,9 @@ def _parse_imap_folders(raw_list: list[Any]) -> list[str]:
     return folders
 
 
-def _fetch_inbox_sync(limit: int, folder: str = "INBOX") -> dict[str, Any]:
+def _fetch_inbox_sync(
+    limit: int, folder: str = "INBOX", before_uid: Optional[int] = None
+) -> dict[str, Any]:
     client = _connect_imap()
     try:
         folders: list[str] = []
@@ -423,12 +425,20 @@ def _fetch_inbox_sync(limit: int, folder: str = "INBOX") -> dict[str, Any]:
                     "folder": target_folder,
                     "total_in_folder": total_exists,
                     "folders": folders,
+                    "has_more": False,
+                    "next_before_uid": None,
                 },
             }
 
         raw_uids = [u for u in data[0].split() if u.isdigit()]
         sorted_uids = sorted(raw_uids, key=lambda u: int(u))
-        recent_uids = list(reversed(sorted_uids[-limit:]))
+        total_in_folder = len(sorted_uids)
+        if before_uid is not None:  # paginação por cursor: só UIDs anteriores ao cursor
+            sorted_uids = [u for u in sorted_uids if int(u) < before_uid]
+        janela = sorted_uids[-limit:]
+        has_more = len(sorted_uids) > len(janela)
+        next_before_uid = int(janela[0]) if (has_more and janela) else None
+        recent_uids = list(reversed(janela))
         items: list[dict[str, Any]] = []
 
         for uid_bytes in recent_uids:
@@ -499,8 +509,10 @@ def _fetch_inbox_sync(limit: int, folder: str = "INBOX") -> dict[str, Any]:
                 "account": SMTP_USER,
                 "imap_host": IMAP_HOST,
                 "folder": target_folder,
-                "total_in_folder": len(raw_uids),
+                "total_in_folder": total_in_folder,
                 "folders": folders,
+                "has_more": has_more,
+                "next_before_uid": next_before_uid,
             },
         }
     finally:
@@ -510,9 +522,11 @@ def _fetch_inbox_sync(limit: int, folder: str = "INBOX") -> dict[str, Any]:
             pass
 
 
-async def fetch_inbox_emails(limit: int = 30, folder: str = "INBOX") -> dict[str, Any]:
+async def fetch_inbox_emails(
+    limit: int = 30, folder: str = "INBOX", before_uid: Optional[int] = None
+) -> dict[str, Any]:
     safe_limit = max(1, min(limit, 100))
-    return await asyncio.to_thread(_fetch_inbox_sync, safe_limit, folder)
+    return await asyncio.to_thread(_fetch_inbox_sync, safe_limit, folder, before_uid)
 
 
 def _fetch_message_sync(uid: str, folder: str = "INBOX") -> dict[str, Any]:

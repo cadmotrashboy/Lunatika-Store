@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import {
   checkBackendHealth,
-  fetchAdminPedidos,
-  fetchEmailLogs,
+  fetchAdminPedidosPage,
+  fetchEmailLogsPage,
   fetchInbox,
   type BackendHealth,
   type EmailLogItem,
   type InboxItem,
   type InboxMeta,
+  type PageMeta,
   type PedidoAdmin,
 } from '../../services/mailApi';
 import { AdminCampaigns } from './AdminCampaigns';
@@ -36,7 +37,12 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
   const [inboxMeta, setInboxMeta] = useState<InboxMeta | null>(null);
   const [inboxFolder, setInboxFolder] = useState<string>('INBOX');
   const [logs, setLogs] = useState<EmailLogItem[]>([]);
+  const [logsMeta, setLogsMeta] = useState<PageMeta | null>(null);
   const [pedidos, setPedidos] = useState<PedidoAdmin[]>([]);
+  const [pedidosMeta, setPedidosMeta] = useState<PageMeta | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Depois de "carregar mais", a atualização automática não derruba as páginas já abertas
+  const inboxPaged = useRef(false);
   const [health, setHealth] = useState<BackendHealth>({ online: false, latencyMs: null });
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -87,6 +93,7 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
       const targetFolder = folderOverride ?? inboxFolder;
       setLoadingInbox(true);
       setInboxError(null);
+      inboxPaged.current = false;
       try {
         const res = await fetchInbox(token, 30, targetFolder);
         setInbox(res.items);
@@ -106,8 +113,9 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
   const loadLogs = useCallback(async () => {
     setLoadingLogs(true);
     try {
-      const items = await fetchEmailLogs(token, 100);
-      setLogs(items);
+      const page = await fetchEmailLogsPage(token, 1, 100);
+      setLogs(page.items);
+      setLogsMeta(page.meta);
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Erro ao carregar logs de envio.');
     } finally {
@@ -118,14 +126,67 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
   const loadPedidos = useCallback(async () => {
     setLoadingPedidos(true);
     try {
-      const items = await fetchAdminPedidos(token);
-      setPedidos(items);
+      const page = await fetchAdminPedidosPage(token, { page: 1, perPage: 100 });
+      setPedidos(page.items);
+      setPedidosMeta(page.meta);
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Erro ao carregar pedidos.');
     } finally {
       setLoadingPedidos(false);
     }
   }, [token, notify]);
+
+  const mergeById = <T extends { id: string }>(prev: T[], next: T[]): T[] => {
+    const seen = new Set(prev.map((item) => item.id));
+    return [...prev, ...next.filter((item) => !seen.has(item.id))];
+  };
+
+  const loadMorePedidos = useCallback(async () => {
+    if (!pedidosMeta) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchAdminPedidosPage(token, { page: pedidosMeta.page + 1, perPage: pedidosMeta.per_page });
+      setPedidos((prev) => mergeById(prev, page.items));
+      setPedidosMeta(page.meta);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Erro ao carregar mais pedidos.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [token, pedidosMeta, notify]);
+
+  const loadMoreLogs = useCallback(async () => {
+    if (!logsMeta) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchEmailLogsPage(token, logsMeta.page + 1, logsMeta.per_page);
+      setLogs((prev) => mergeById(prev, page.items));
+      setLogsMeta(page.meta);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Erro ao carregar mais envios.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [token, logsMeta, notify]);
+
+  const loadMoreInbox = useCallback(async () => {
+    const cursor = inboxMeta?.next_before_uid;
+    if (!cursor) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetchInbox(token, 30, inboxFolder, cursor);
+      setInbox((prev) => {
+        const seen = new Set(prev.map((m) => m.uid));
+        return [...prev, ...res.items.filter((m) => !seen.has(m.uid))];
+      });
+      if (res.meta) setInboxMeta(res.meta);
+      inboxPaged.current = true;
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : 'Erro ao carregar mensagens mais antigas.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [token, inboxMeta, inboxFolder, notify]);
 
   const loadAll = useCallback(async () => {
     await Promise.all([loadHealth(), loadPedidos(), loadInbox(), loadLogs()]);
@@ -148,13 +209,13 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
 
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !inboxPaged.current) {
         void loadInbox();
         void loadLogs();
       }
     };
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !inboxPaged.current) {
         void loadInbox();
       }
     }, 45_000);
@@ -231,7 +292,10 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
         <AdminOrders
           token={token}
           pedidos={pedidos}
+          meta={pedidosMeta}
           loading={loadingPedidos}
+          loadingMore={loadingMore}
+          onLoadMore={loadMorePedidos}
           onRefresh={loadPedidos}
           onPedidoUpdated={(updated) =>
             setPedidos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
@@ -253,6 +317,8 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
           loadingInbox={loadingInbox}
           lastSync={lastInboxSync}
           inboxError={inboxError}
+          loadingMore={loadingMore}
+          onLoadMore={loadMoreInbox}
           onSyncInbox={() => loadInbox(inboxFolder)}
           onEmailSent={loadLogs}
           onMarkAsRead={(uid) =>
@@ -274,7 +340,14 @@ function AdminShell({ token, userEmail, onSignOut }: AdminAuthContext) {
       )}
 
       {route === '/admin/logs' && (
-        <AdminLogs logs={logs} loading={loadingLogs} onRefresh={loadLogs} />
+        <AdminLogs
+          logs={logs}
+          meta={logsMeta}
+          loading={loadingLogs}
+          loadingMore={loadingMore}
+          onLoadMore={loadMoreLogs}
+          onRefresh={loadLogs}
+        />
       )}
     </AdminLayout>
   );

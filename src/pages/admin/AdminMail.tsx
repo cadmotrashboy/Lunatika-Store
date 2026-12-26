@@ -29,6 +29,8 @@ interface AdminMailProps {
   loadingInbox: boolean;
   lastSync: Date | null;
   inboxError: string | null;
+  loadingMore: boolean;
+  onLoadMore: () => Promise<void>;
   onSyncInbox: () => Promise<void>;
   onEmailSent: () => Promise<void>;
   onMarkAsRead: (uid: string) => void;
@@ -135,6 +137,8 @@ export function AdminMail({
   loadingInbox,
   lastSync,
   inboxError,
+  loadingMore,
+  onLoadMore,
   onSyncInbox,
   onEmailSent,
   onMarkAsRead,
@@ -433,6 +437,21 @@ export function AdminMail({
               );
             })
           )}
+          {inboxMeta?.next_before_uid ? (
+            <div className="p-4 flex flex-col items-center gap-2">
+              <p className="tabular-nums text-[11px] text-[#A1A1AA]">
+                {inbox.length} de {inboxMeta.total_in_folder} mensagens
+              </p>
+              <button
+                type="button"
+                onClick={() => void onLoadMore()}
+                disabled={loadingMore}
+                className="min-h-[40px] border border-white/10 bg-[#0A0A0D] px-4 py-2 text-xs font-medium uppercase tracking-[0.14em] text-[#F4F4F6] hover:border-[#FFD700]/60 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {loadingMore ? 'Carregando…' : 'Carregar mais antigas'}
+              </button>
+            </div>
+          ) : null}
         </section>
 
         {/* Leitor de E-mail */}

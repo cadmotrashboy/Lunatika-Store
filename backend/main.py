@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import html
 import logging
 import os
@@ -9,12 +10,14 @@ import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -711,7 +714,11 @@ app = FastAPI(
         "Automação de frete (SuperFrete) e pós-venda: "
         "Webhook Asaas (PIX) -> SuperFrete -> Supabase -> Evolution API v2.x"
     ),
-    version="2.0.0",
+    version="2.1.0",
+    # /docs e /openapi.json são servidos por rotas protegidas por DOCS_TOKEN (ver fim do arquivo)
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -997,6 +1004,17 @@ IDEMPOTENCIA_TTL = timedelta(hours=24)
 IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,128}$")
 
 
+def parse_timestamp(valor: str) -> datetime:
+    """ISO 8601 do Postgres (fração com 1-6 dígitos, 'Z' ou offset) -> datetime com fuso."""
+    texto = str(valor).strip().replace("Z", "+00:00")
+    achou = re.match(r"^(.*?T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$", texto)
+    if achou:
+        base, fracao, resto = achou.groups()
+        texto = f"{base}.{(fracao or '0').ljust(6, '0')[:6]}{resto}"
+    dt = datetime.fromisoformat(texto)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 def reservar_idempotencia(escopo: str, chave: str, hash_corpo: str) -> Optional[dict[str, Any]]:
     """
     Reserva a chave antes de cobrar. Retorna None quando o fluxo pode seguir, ou a resposta
@@ -1015,7 +1033,7 @@ def reservar_idempotencia(escopo: str, chave: str, hash_corpo: str) -> Optional[
             if not existente:
                 raise
             reg = existente[0]
-            criado_em = datetime.fromisoformat(str(reg["criado_em"]).replace("Z", "+00:00"))
+            criado_em = parse_timestamp(reg["criado_em"])
             if datetime.now(timezone.utc) - criado_em > IDEMPOTENCIA_TTL:
                 tabela.delete().eq("chave", chave).execute()
                 tabela.insert(linha).execute()
@@ -2390,3 +2408,325 @@ async def atualizar_pedido_admin(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Falha ao atualizar pedido no Supabase.",
         ) from exc
+
+
+# ===========================================================================
+# API v1 — paginação {data, meta}, filtros/ordenação padronizados e OpenAPI
+# As rotas antigas continuam como estão; /v1 reaproveita os mesmos handlers.
+# ===========================================================================
+class ErroDetalhe(BaseModel):
+    field: str
+    issue: str
+
+
+class ErroCorpo(BaseModel):
+    code: str
+    message: str
+    status: int
+    request_id: Optional[str] = None
+    details: Optional[list[ErroDetalhe]] = None
+
+
+class ErroResposta(BaseModel):
+    detail: str
+    error: ErroCorpo
+
+
+class PaginaMeta(BaseModel):
+    total: int
+    page: int
+    per_page: int
+    total_pages: int
+
+
+class PaginaRegistros(BaseModel):
+    data: list[dict[str, Any]]
+    meta: PaginaMeta
+
+
+class CaixaMeta(BaseModel):
+    account: str
+    imap_host: str
+    folder: str
+    folders: list[str]
+    total_in_folder: int
+    limit: int
+    has_more: bool
+    next_before_uid: Optional[int] = None
+
+
+class CaixaMensagens(BaseModel):
+    data: list[dict[str, Any]]
+    meta: CaixaMeta
+
+
+ERROS_PADRAO: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErroResposta, "description": "Token ausente ou inválido"},
+    422: {"model": ErroResposta, "description": "Parâmetros inválidos"},
+    429: {"model": ErroResposta, "description": "Limite de requisições excedido"},
+    500: {"model": ErroResposta, "description": "Erro interno"},
+}
+
+STATUS_PEDIDO_VALIDOS = {
+    "aguardando_pagamento", "pago", "em_producao", "enviado", "entregue", "cancelado",
+}
+NFE_STATUS_VALIDOS = {"pendente", "emitida", "cancelada"}
+
+
+class Paginacao:
+    def __init__(self, page: int, per_page: int) -> None:
+        self.page = page
+        self.per_page = per_page
+        self.inicio = (page - 1) * per_page
+        self.fim = self.inicio + per_page - 1
+
+    def meta(self, total: int) -> dict[str, int]:
+        return {
+            "total": total,
+            "page": self.page,
+            "per_page": self.per_page,
+            "total_pages": max(1, -(-total // self.per_page)),
+        }
+
+
+def paginacao(
+    page: int = Query(1, ge=1, le=100_000, description="Página (começa em 1)"),
+    per_page: int = Query(30, ge=1, le=100, description="Itens por página (máx. 100)"),
+) -> Paginacao:
+    return Paginacao(page, per_page)
+
+
+def ordenacao(valor: Optional[str], permitidos: set[str], padrao: str) -> tuple[str, bool]:
+    """'-campo' = decrescente, 'campo' = crescente. Retorna (campo, descendente)."""
+    texto = (valor or padrao).strip()
+    desc = texto.startswith("-")
+    campo = texto.lstrip("+-")
+    if campo not in permitidos:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Ordenação inválida. Campos aceitos: {', '.join(sorted(permitidos))}.",
+        )
+    return campo, desc
+
+
+def exigir_valor(nome: str, valor: Optional[str], validos: set[str]) -> Optional[str]:
+    if valor in (None, "", "all"):
+        return None
+    if valor not in validos:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{nome} inválido. Valores aceitos: {', '.join(sorted(validos))}.",
+        )
+    return valor
+
+
+def termo_de_busca(q: Optional[str]) -> str:
+    """Remove caracteres que quebrariam a sintaxe do filtro `or` do PostgREST."""
+    return re.sub(r'[,()%*"\\]', " ", (q or "").strip())[:80].strip()
+
+
+v1 = APIRouter(prefix="/v1")
+
+
+@v1.get(
+    "/admin/pedidos",
+    response_model=PaginaRegistros,
+    operation_id="listarPedidos",
+    tags=["Admin Pedidos"],
+    summary="Lista pedidos com paginação, filtros e ordenação",
+    responses=ERROS_PADRAO,
+)
+async def v1_listar_pedidos(
+    status_pedido: Optional[str] = Query(None, description="Status do pedido"),
+    nfe_status: Optional[str] = Query(None, description="Status da NF-e"),
+    q: Optional[str] = Query(None, description="Busca em nome, nº do pedido, e-mail e CPF/CNPJ"),
+    sort: Optional[str] = Query(None, description="Campo; prefixe com '-' para decrescente. Padrão: -criado_em"),
+    pag: Paginacao = Depends(paginacao),
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    status_ok = exigir_valor("status_pedido", status_pedido, STATUS_PEDIDO_VALIDOS)
+    nfe_ok = exigir_valor("nfe_status", nfe_status, NFE_STATUS_VALIDOS)
+    campo, desc = ordenacao(
+        sort, {"criado_em", "valor_total", "status_pedido", "numero_pedido", "nome_completo"}, "-criado_em"
+    )
+    termo = termo_de_busca(q)
+    digitos = sanitize_digits(termo)
+    try:
+        query = get_supabase_client().table("pedidos_lunatika").select("*", count="exact")
+        if status_ok:
+            query = query.eq("status_pedido", status_ok)
+        if nfe_ok:
+            query = query.eq("nfe_status", nfe_ok)
+        if termo:
+            filtros = [
+                f"nome_completo.ilike.*{termo}*",
+                f"numero_pedido.ilike.*{termo}*",
+                f"email.ilike.*{termo}*",
+            ]
+            if len(digitos) >= 3:
+                filtros.append(f"cpf_cnpj.ilike.*{digitos}*")
+            query = query.or_(",".join(filtros))
+        resp = query.order(campo, desc=desc).order("id").range(pag.inicio, pag.fim).execute()
+    except Exception as exc:
+        logger.exception("Erro ao listar pedidos (v1): %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao consultar tabela pedidos_lunatika.",
+        ) from exc
+    return {"data": resp.data or [], "meta": pag.meta(resp.count or 0)}
+
+
+def _listar_logs_email(
+    tipo: Optional[str], status_envio: Optional[str], q: Optional[str], sort: Optional[str], pag: Paginacao
+) -> dict[str, Any]:
+    tipo_ok = exigir_valor("tipo", tipo, {"transacional", "marketing"})
+    status_ok = exigir_valor("status", status_envio, {"enviado", "erro"})
+    campo, desc = ordenacao(sort, {"enviado_em", "status", "tipo", "destinatario"}, "-enviado_em")
+    termo = termo_de_busca(q)
+    try:
+        query = (
+            get_supabase_client()
+            .table("logs_emails_lunatika")
+            .select("id, destinatario, assunto, tipo, status, erro_detalhe, enviado_em", count="exact")
+        )
+        if tipo_ok:
+            query = query.eq("tipo", tipo_ok)
+        if status_ok:
+            query = query.eq("status", status_ok)
+        if termo:
+            query = query.or_(f"destinatario.ilike.*{termo}*,assunto.ilike.*{termo}*")
+        resp = query.order(campo, desc=desc).order("id").range(pag.inicio, pag.fim).execute()
+    except Exception as exc:
+        logger.exception("Erro ao listar logs de e-mail (v1): %s", str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao consultar tabela logs_emails_lunatika.",
+        ) from exc
+    return {"data": resp.data or [], "meta": pag.meta(resp.count or 0)}
+
+
+@v1.get(
+    "/admin/campanhas",
+    response_model=PaginaRegistros,
+    operation_id="listarEnvios",
+    tags=["Admin E-mails"],
+    summary="Histórico de e-mails enviados (paginado)",
+    responses=ERROS_PADRAO,
+)
+async def v1_listar_envios(
+    tipo: Optional[str] = Query(None, description="transacional | marketing"),
+    status_envio: Optional[str] = Query(None, alias="status", description="enviado | erro"),
+    q: Optional[str] = Query(None, description="Busca em destinatário e assunto"),
+    sort: Optional[str] = Query(None, description="Padrão: -enviado_em"),
+    pag: Paginacao = Depends(paginacao),
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    return _listar_logs_email(tipo, status_envio, q, sort, pag)
+
+
+@v1.get(
+    "/admin/mail/enviados",
+    response_model=PaginaRegistros,
+    operation_id="listarEnviadosWebmail",
+    tags=["Webmail"],
+    summary="E-mails enviados pelo webmail (paginado)",
+    responses=ERROS_PADRAO,
+)
+async def v1_listar_enviados(
+    q: Optional[str] = Query(None),
+    sort: Optional[str] = Query(None),
+    pag: Paginacao = Depends(paginacao),
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    return _listar_logs_email(None, None, q, sort, pag)
+
+
+@v1.get(
+    "/admin/mail/mensagens",
+    response_model=CaixaMensagens,
+    operation_id="listarMensagens",
+    tags=["Webmail"],
+    summary="Mensagens de uma pasta IMAP, com cursor `before_uid`",
+    responses=ERROS_PADRAO,
+)
+async def v1_listar_mensagens(
+    folder: str = Query("INBOX", description="Pasta IMAP"),
+    limit: int = Query(30, ge=1, le=100),
+    before_uid: Optional[int] = Query(None, ge=1, description="Cursor: traz só UIDs menores que este"),
+    _admin: str = Depends(verify_admin_user),
+) -> dict[str, Any]:
+    try:
+        resultado = await fetch_inbox_emails(limit=limit, folder=folder, before_uid=before_uid)
+    except Exception as exc:
+        logger.exception("Erro ao ler pasta IMAP '%s' (v1): %s", folder, str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Falha ao conectar no IMAP: {exc}",
+        ) from exc
+    meta = dict(resultado["meta"])
+    meta["limit"] = limit
+    return {"data": resultado["items"], "meta": meta}
+
+
+# Aliases: mesmos handlers das rotas antigas, agora sob /v1
+def _alias(caminho: str, funcao: Any, metodo: str, nome: str, tags: list[str], codigo: int = 200,
+           dependencias: Optional[list[Any]] = None) -> None:
+    v1.add_api_route(
+        caminho,
+        funcao,
+        methods=[metodo],
+        status_code=codigo,
+        operation_id=nome,
+        tags=tags,
+        responses=ERROS_PADRAO,
+        dependencies=dependencias,
+    )
+
+
+_alias("/cotacoes-frete", calcular_frete, "POST", "cotarFrete", ["Frete"],
+       dependencias=[Depends(rate_limit("frete", 30))])
+_alias("/pagamentos", processar_pagamento, "POST", "criarPagamento", ["Pagamentos"], 201,
+       [Depends(rate_limit("pagamento", 10))])
+_alias("/webhooks/asaas", asaas_webhook, "POST", "receberWebhookAsaas", ["Webhooks"])
+_alias("/emails/boas-vindas", enviar_boas_vindas, "POST", "enviarBoasVindas", ["E-mails"],
+       dependencias=[Depends(rate_limit("boas-vindas", 5))])
+_alias("/admin/admins", listar_admins, "GET", "listarAdmins", ["Admin E-mails"])
+_alias("/admin/admins", criar_admin, "POST", "criarAdmin", ["Admin E-mails"], 201)
+_alias("/admin/admins/{email}", remover_admin, "DELETE", "removerAdmin", ["Admin E-mails"])
+_alias("/admin/pedidos/{pedido_id}", atualizar_pedido_admin, "PATCH", "atualizarPedido", ["Admin Pedidos"])
+_alias("/admin/campanhas", disparar_campanha_emails, "POST", "dispararCampanha", ["Admin E-mails"])
+_alias("/admin/mail/mensagens", webmail_send, "POST", "enviarMensagem", ["Webmail"])
+_alias("/admin/mail/mensagens/{uid}", webmail_get_message, "GET", "lerMensagem", ["Webmail"])
+_alias("/admin/mail/mensagens/{uid}", webmail_delete_message, "DELETE", "excluirMensagem", ["Webmail"])
+_alias("/health", health_check, "GET", "verificarSaude", ["Health"])
+
+app.include_router(v1)
+
+
+# ---------------------------------------------------------------------------
+# Documentação OpenAPI protegida: só abre com DOCS_TOKEN (header X-Docs-Token ou ?token=)
+# Sem DOCS_TOKEN configurado, /docs e /openapi.json respondem 404.
+# ---------------------------------------------------------------------------
+DOCS_TOKEN = os.getenv("DOCS_TOKEN", "").strip()
+
+
+def _autorizar_docs(request: Request) -> str:
+    enviado = request.headers.get("x-docs-token") or request.query_params.get("token") or ""
+    if not DOCS_TOKEN or not hmac.compare_digest(enviado, DOCS_TOKEN):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return enviado
+
+
+@app.get("/openapi.json", include_in_schema=False)
+async def openapi_protegido(request: Request) -> JSONResponse:
+    _autorizar_docs(request)
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", include_in_schema=False)
+async def docs_protegido(request: Request):
+    token = _autorizar_docs(request)
+    return get_swagger_ui_html(
+        openapi_url=f"openapi.json?token={quote(token, safe='')}",
+        title=f"{app.title} — Docs",
+    )

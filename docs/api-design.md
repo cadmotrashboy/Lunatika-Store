@@ -147,3 +147,9 @@ paths:
 4. Paginação em `/admin/pedidos` e nas mensagens; pasta na URL do `DELETE` de e-mail.
 5. `GET /v1/produtos` e remoção da duplicação do catálogo no frontend.
 6. Migrar o frontend para `/v1`, observar os logs por uma semana e só então remover os aliases.
+
+## Estado da migração
+
+- **Passo 1 e 2:** feitos (segurança, idempotência, erros padronizados).
+- **Passo 3:** feito. `/v1` com paginação `{data, meta}` em pedidos, histórico de e-mails e envios do webmail; cursor `before_uid` no IMAP; filtros e `q` no banco; aliases para as demais rotas; `/docs` e `/openapi.json` só com `DOCS_TOKEN`. O frontend usa `/v1` e cai nas rotas antigas se o backend ainda não as tiver.
+- **Pendente:** catálogo em `/v1/produtos`, `DELETE` de e-mail com pasta, migrar o checkout para `/v1` e remover os aliases.
